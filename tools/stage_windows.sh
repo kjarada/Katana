@@ -18,15 +18,22 @@
 # With --beside, the runtime is put beside cargo's own output instead, so that
 # target/release/katana.exe itself starts from Explorer: the DLLs into target/release, the
 # data into target/share and target/etc (one folder up from the DLLs, where they are looked for).
-# Run from the checkout's root in an MSYS2 or Git bash. Copies only; a stage made before is
-# refreshed in place. GDAL's and PDAL's run-time plugins are not copied (none is needed by the
-# formats Katana's tests use).
+# Run from the checkout's root in an MSYS2 or Git bash. A stage made before is refreshed in
+# place, and a DLL in it that the programs no longer import is removed: MSYS2 names a library
+# by its version (libpoppler-163.dll), so each update of it left the old one behind, and by
+# 2026-11-30 the stage held 38 DLLs nothing loaded. No crate builds a DLL of its own, so every
+# DLL beside the programs is one this script put there. GDAL's and PDAL's run-time plugins are
+# not copied (none is needed by the formats Katana's tests use).
 set -euo pipefail
 
 if [ "${1:-}" = "--beside" ]; then
     stage=build/windows/Katana
     bash "$0" target/release "$stage" >/dev/null
     cp -f "$stage"/bin/*.dll target/release/
+    for old in target/release/*.dll; do
+        [ -f "$old" ] || continue
+        [ -f "$stage/bin/${old##*/}" ] || rm -f "$old"
+    done
     mkdir -p target/share target/etc/ssl/certs
     cp -rf "$stage/share/gdal" "$stage/share/proj" target/share/
     cp -f "$stage/etc/ssl/certs/ca-bundle.crt" target/etc/ssl/certs/
@@ -69,6 +76,13 @@ while [ "${#queue[@]}" -gt 0 ]; do
             queue+=("$stage/bin/$dll")
         fi
     done < <("$objdump" -p "$file" | sed -n 's/^[[:space:]]*DLL Name: //p' | tr -d '\r')
+done
+
+# What an earlier stage left and nothing above imports: `seen` holds every imported name.
+for old in "$stage"/bin/*.dll; do
+    [ -f "$old" ] || continue
+    name="${old##*/}"
+    [ -n "${seen[${name,,}]:-}" ] || rm -f "$old"
 done
 
 mkdir -p "$stage/share" "$stage/etc/ssl/certs"

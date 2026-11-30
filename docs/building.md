@@ -329,6 +329,40 @@ workspace's table (no crate takes either from it). The WSL toolchain, 1.98.1,
 gives none of these, so a change can be clean there and not here: build both
 before a hand-off.
 
+**Nothing else of MSYS2 is needed.** The list above, with what pacman brings
+in for it, is all the build, the tests and the stage use. On 2026-11-30, at
+the owner's word, the owner's machine was cut down to it: 98 of its 355
+packages removed with `pacman -R` (about 1.1 GB), 257 left and no orphan.
+What went:
+
+- Qt 6 (`qt6-base`) and what only it needed, left from the C++ window;
+- every package of the MINGW64 environment, 56 of them: Katana is built in
+  UCRT64 alone;
+- MSYS's own `gcc`, `binutils`, `make`, `perl` and `base-devel`: no script
+  runs them, since `tools/build_visible.sh` is started from Git Bash and puts
+  UCRT64's `bin` first on `PATH`;
+- `gdb-multiarch`, `hdf4`, UCRT64's `make` and the other packages nothing
+  installed depends on.
+
+Kept beyond the list: `gdb`, the one debugger for the programs UCRT64's Rust
+builds, and `pacman-contrib` for `pactree`. `python`, `proj`, `sqlite` and
+`curl` had come in as dependencies and were marked as installed on purpose
+(`pacman -D --asexplicit`), as the list has them, so that a later sweep of
+orphans (`pacman -Qdt`) cannot take one.
+
+CMake is in the list and stays, though it compiles nothing: it runs the
+process tests and the packaging ("The test runner", `packaging/CMakeLists.txt`),
+and `crates/katana_update/build.rs` and `crates/katana_window/build.rs` read
+the version from `CMakeLists.txt`.
+
+How the set was found, for the next time: the dependency closure of the list
+(`pactree -u` of each package) taken away from `pacman -Qq`; `pacman -R
+--print` of the rest, which refuses when a kept package needs one of them;
+and the DLLs those packages own held against the DLLs the staged programs
+import. That last check named HDF4's two libraries, which no installed DLL
+imports: they were in the stage from an older GDAL, which is what led to the
+stage's own sweep ("Running what cargo built").
+
 **The build.** `bash tools/build_visible.sh` from Git Bash (or any bash),
 with no `wsl`: it puts `/c/msys64/ucrt64/bin` first on `PATH` itself. By
 hand, with that folder first on `PATH`:
@@ -354,8 +388,10 @@ with `objdump`, `share/gdal` and `share/proj`, and
 `etc/ssl/certs/ca-bundle.crt`, without which every `https://` request fails.
 `bash tools/stage_windows.sh --beside` puts the same runtime beside cargo's
 own output instead (the DLLs into `target/release`, the data one folder up),
-so that `target/release/katana.exe` itself starts from Explorer. It copies
-only, and refreshes a stage made before; it is a developer's copy, not a
+so that `target/release/katana.exe` itself starts from Explorer. It refreshes
+a stage made before, and removes from it a DLL the programs no longer import
+(MSYS2 names a library by its version, so every update of one left the old
+file behind: 38 such by 2026-11-30); it is a developer's copy, not a
 package ("Bundling"). `tools/build_visible.sh` runs `--beside` at the end of
 every Windows build, so both copies follow each build without a second step:
 a build whose program cannot be opened is not a build the owner can test

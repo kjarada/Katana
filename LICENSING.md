@@ -201,8 +201,9 @@ project licence, or are not known to be:
    the smaller of them with words laid on beside each feature by a script);
    `katana-standard-symbols.png` tiles Katana's Symbol Library icons and
    `katana-standard-palette.png` is laid out from the palette's values by a
-   script, with Pillow. The origin of `resources/screenshot.png` is not
-   recorded.
+   script, with Pillow. (A screenshot of the Qt window that was kept in
+   `resources/`, its origin not recorded and used by nothing, was removed on
+   2026-11-30.)
 5. **`third_party/`**, which is not committed: the build downloads GoogleTest
    and Google Benchmark into `third_party/_cache`. They are used for tests
    only, are not shipped, and keep their own licences, as does every library in
