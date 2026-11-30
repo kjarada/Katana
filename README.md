@@ -46,9 +46,9 @@ target/release/katana ~/my_site_plan
 
 On Windows, in MSYS2's UCRT64 environment, the same `cargo` commands build
 `target/release/katana.exe` once the packages `docs/building.md` lists
-("Windows") are installed. The native Windows build is up: clippy and the release
-build pass there (2026-11-16, after the port was built in WSL alone until
-then); its test results are not yet in. `tools/stage_windows.sh` gathers the
+("Windows") are installed. The native Windows build is up (2026-11-16, after
+the port was built in WSL alone until then): clippy, the release build,
+cargo's tests and the process tests all pass there. `tools/stage_windows.sh` gathers the
 DLLs the programs need into a copy that runs on its own.
 
 The toolchain script installs into `/opt/katana-toolchain`, or into
@@ -76,11 +76,12 @@ project that compiles nothing and runs the programs cargo built
 (`CMakeLists.txt`, the test runner; `docs/testing.md`). More to run is under
 [Try it](#try-it).
 
-**Status.** Pre-release, version 0.3.0. Releases are published on the
+**Status.** Pre-release, version 0.4.0. Releases are published on the
 project's [releases page](https://github.com/kjarada/Katana/releases), the
-first, v0.2.0, on 2026-10-14; the releases so far are of the C++ program. No
-release of the Rust programs has been made yet: nothing ships until the Rust
-is built and tested on Windows, which is under way (`docs/rust.md`). The
+first, v0.2.0, on 2026-10-14. v0.2.0 and v0.3.0 were the C++ program; v0.4.0
+(2026-11-25) is the first release of the Rust programs, built and tested for
+Windows and Linux on x86-64 and ARM64 and for macOS on Apple silicon
+(`docs/release.md`). The
 packages are unsigned, so Windows and macOS warn about the download;
 [Install](#install) says what to do. Building from source is the other way
 in. Nothing here has been validated for professional or legal
@@ -99,16 +100,16 @@ on them.
 
 ## Gallery
 
-Every picture is the real program - the C++ window, before the port; the
-Rust window keeps its look, control for control - run headless by its own
-`--screenshot` switch on copies of sample data committed in this repository
-(`docs/headless.md`). The headless window draws with fallback fonts, so a
-real display looks a little different. They were made with
+Every picture is the real program - the Rust window of version 0.4.0, built
+on Windows - run headless by its own `--screenshot` switch on copies of sample
+data committed in this repository (`docs/headless.md`). They were retaken on
+2026-11-30; until then they showed the C++ window. The headless window draws
+with the fonts the program carries and reads no system font, so a real display
+looks a little different. They were made with
 `KATANA_BUILTIN_CUSTOMISATION=none`, which leaves out the customisation a
 default build carries; the command-line output further down was made the same
 way, since a default `katana_cli` prints one extra first line on stdout naming
-that customisation. In the IFC picture the alignment was renamed in the copy,
-because the fallback font draws a 0 like a D.
+that customisation.
 
 ![The desktop window with the sample site plan: parcel, building, road, services, dimensions and an alignment, beside the layers, reference data, properties and command line panels](docs/images/plan-view.png)
 
@@ -116,7 +117,7 @@ because the fallback font draws a 0 like a D.
 building, a road, services, dimensions and an alignment with chainage ticks,
 with the Layers, Reference Data, Properties and Command Line panels. The command
 line has just run `PARCEL 1`, which prints the parcel's courses, area and
-centroid.
+centroid; the log shows where its reply starts.
 
 ![Four buried services drawn in different line styles, each labelled with its AS 5488 quality levels](docs/images/services.png)
 
@@ -133,7 +134,7 @@ sample schedule starts in the box at the bottom. The dialog only builds the
 `UTILITY REPORT` line and hands it to the same command executor a typed line
 uses.
 
-<img src="docs/images/survey-import.png" alt="The survey import wizard at its columns step, with a preview of twelve points" width="640">
+<img src="docs/images/survey-import.png" alt="The survey import wizard at its columns step, with a preview of the file's first points" width="640">
 
 **Survey import.** The wizard's columns step on a twelve-point test fixture,
 `tests/surveyio/data/survey_points_pnezd.csv`: the column roles are proposed
@@ -141,8 +142,8 @@ from the header, and the first rows are shown as the file wrote them.
 
 ![A hillshaded relief raster under imported parcel outlines](docs/images/gis-layers.png)
 
-**GIS.** A hillshaded relief raster made from the sample DEM (`RASTER SHADE`)
-under the sample parcels (`samples/gis/parcels.geojson`, EPSG:32630), which
+**GIS.** A hillshaded relief raster made from the sample DEM (`RASTER SHADE`
+with `style=relief+hillshade`) under the sample parcels (`samples/gis/parcels.geojson`, EPSG:32630), which
 `IMPORT ... LOCAL` moved to the origin so they sit over the raster. GDAL's
 algorithms run on all three front ends.
 
@@ -155,9 +156,10 @@ CLOUD` into the surface in the 3D view and contoured at 2 m.
 
 <img src="docs/images/ifc-export.png" alt="The Export IFC dialog previewing which IFC class each object becomes" width="640">
 
-**IFC 4.3 export.** File > Export IFC previews which IFC class each thing in
-the drawing becomes before any file is written: alignments, kerbs, fences, pits
-and survey annotations, and a generic proxy only if a rule asks for one.
+**IFC 4.3 export.** File > Export IFC on `samples/ifc/scenario.txt` previews
+which IFC class each thing in the drawing becomes before any file is written:
+alignments, kerbs, fences, pits and survey annotations, and a generic proxy
+only if a rule asks for one.
 
 ---
 
@@ -844,7 +846,7 @@ The toolchains and the test runner are in `docs/building.md`; in short:
 |---|---|---|
 | Linux and WSL (x64, ARM64) | `python3 tools/setup_linux_toolchain.py` installs Rust, GCC 16 and the libraries from conda-forge | `cargo build --release` at the checkout's root, then `cargo test --release` |
 | macOS (Apple silicon) | the same script installs Rust, clang and the libraries | the same |
-| Windows | MSYS2 UCRT64's `rust`, GCC and libraries (x64; the `pacman` line is in `docs/building.md`), or CLANGARM64's (ARM64) | the same, in the UCRT64 environment; the build passes, its test results are not yet in |
+| Windows | MSYS2 UCRT64's `rust`, GCC and libraries (x64; the `pacman` line is in `docs/building.md`), or CLANGARM64's (ARM64) | the same, in the UCRT64 environment |
 
 The packages a release ships are made by the release workflow
 (`docs/release.md`). The process-level tests run with the CMake test runner:
@@ -860,7 +862,7 @@ by hand: **Actions > Release > Run workflow**. Given a tag `vX.Y.Z` matching
 is written), it builds the Rust programs for all five platforms, runs the
 whole test suite on each, starts each package and installer as a user would,
 signs them, and publishes the release. Without a tag it builds and tests them
-only. The workflow in its Rust form is written and has not yet been run.
+only. The workflow in its Rust form first published v0.4.0, on 2026-11-25.
 `docs/release.md` has the details, including how to add the signing keys.
 
 ## Documentation

@@ -19,7 +19,7 @@ Every run goes through `tools/build_visible.sh`, in a console window the
 owner watches (the contributor instructions, "Show the build"): in WSL with
 `wsl`, natively on Windows in MSYS2 UCRT64 without it. The suite was run in
 WSL alone until 2026-11-16, when the owner asked for the Windows build; the
-native build passes, and the native suite's results are not yet in.
+native suite passes too (`docs/building.md`, "Where it is built").
 
 ```sh
 bash tools/build_visible.sh wsl                          # clippy, build, cargo test, then the runner's whole suite
@@ -139,9 +139,9 @@ C++ window's, run against the Rust one, and a test's name is how it is cited.
 
 The process tests were written on Windows (MSYS2), for the C++ programs, and
 also run on Linux against conda-forge's toolchain
-(`tools/setup_linux_toolchain.py`). The Rust has been tested on Linux (WSL)
-until now, and its native Windows suite's results are not yet in; where the two
-differ, the C++ suite's experience below is what is known. What differs, and
+(`tools/setup_linux_toolchain.py`). The Rust's suite passes on both, in WSL
+and natively on Windows, and on the release's five targets (`docs/release.md`);
+the C++ suite's experience below is where most of what differs was learned. What differs, and
 how the tests hold on both:
 
 - **GDAL's drivers differ by build.** conda-forge's GDAL 3.13.2 has no PDF

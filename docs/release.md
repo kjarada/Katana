@@ -12,12 +12,13 @@ cargo builds: each job builds the workspace with cargo, runs cargo's tests and
 the test runner's suite, and packages the four programs through the packaging
 project (`packaging/CMakeLists.txt`, "Packaging" below). The packages, their
 layout, the installer, the update assets and the signing are what they were.
-**The workflow in that form has not been run** ("Not done"). The port was
-built in WSL alone until 2026-11-16, when the owner asked for the Windows
-build; the native Windows build is up, clippy and the release build passing
-(`docs/building.md`, "Windows"), and a run of this workflow is still where ARM64 and macOS are
-first built. Where this document records what a run showed, the run was of
-the C++ build.
+**The workflow in that form published v0.4.0 on 2026-11-25, the first release
+of the Rust programs**, on its third run (45581310417; what the two before
+it found is under "Not done"). The port was built in WSL alone until
+2026-11-16, when the owner asked for the Windows build
+(`docs/building.md`, "Windows"); these runs are where ARM64 and macOS were
+first built and tested. Where this document records what a run showed, the
+run was of the C++ build unless it says v0.4.0.
 
 ## Publishing a release
 
@@ -1522,7 +1523,18 @@ not exist in it, and with the plain note "Katana X.Y.Z".
   Windows ARM64's control for the DLL reader looked for GCC's libstdc++-6.dll,
   where CLANGARM64 has LLVM's libc++.dll (either now). The entry below is
   what the run was expected to find.
-* **The workflow in its Rust form had never run** (2026-11-15). It was
+* **The second run** (45570869533, the same day) passed Windows x86-64 and
+  macOS, failed the tests of three jobs and published nothing. Both Linux
+  jobs: katana_interop's tests died of a segmentation fault in the allocator
+  built into Arrow, on a thread writing a GeoParquet (`docs/interop.md`,
+  "Arrow's allocator"; Arrow now allocates from the C library). Windows
+  ARM64: libc++.dll imports Windows' DLLs alone and so is no control for the
+  DLL reader; libcurl-4.dll is taken where there is no libstdc++. **The third
+  run** (45581310417) passed every job and published v0.4.0 from 02023550:
+  the five packages, the two installers, the update archives and the signed
+  manifests.
+* **The workflow in its Rust form had never run** (2026-11-15; kept as what
+  was expected of the first run, which the two entries above answer). It was
   rewritten when the C++ was removed - cargo's build and tests and the
   runner's suite in place of the C++ configure, build and ctest, the
   packaging project in place of the C++ build's `package` target - and

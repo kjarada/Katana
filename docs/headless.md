@@ -819,6 +819,14 @@ A modal box in a headless run is a hang until the test's timeout. So
 
 ## Not done
 
+- **A grab can show a 3D view as it was before the last commands.** A run
+  that makes a surface (`SURFACE FROM ...` opens the 3D view) and then draws
+  contours (`CONTOUR SURFACE ...`) grabs a 3D view without the contours,
+  though the plan view beside it has them; with `--report RenderView2` before
+  the grab, which paints the view afresh, they are there (0.4.0, 2026-11-30,
+  found retaking the front page's pictures, which use that step). Whether a
+  person's window is behind in the same way until the view is touched is not
+  checked. A test would grab such a run and count the view's contour ink.
 - No headless run reaches the update dialog's states past "cannot update":
   every run here starts from a build tree, which is a development copy and
   never asks a server, downloads or applies. Those states, and what the

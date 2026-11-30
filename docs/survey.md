@@ -3253,7 +3253,12 @@ The Point Manager dock wears the window's dock chrome - minimise to the tray,
 float, close - through the window's dock chrome, which the workbench tells to
 forget the dock before deleting it.
 
-Not done: the wizard cannot order a point list's strings as the file
+Not done: the wizard's columns step runs past the dialog's right edge - the
+Delimiter choice takes the width of the row, so Comment is cut short and
+Quotes is out of sight, and the preview shows nine of the twelve rows it says
+it shows (seen in a headless grab of 0.4.0 on 2026-11-30,
+`@surveyImport|file=...survey_points_pnezd.csv|!next|format=...|!next`; the
+fields are still filled by name); the wizard cannot order a point list's strings as the file
 listed them (strings are ordered by point number, as the verb's are), so a
 list whose point ids are not numbers in walking order is strung afterwards
 with `LINEWORK ... ORDER entity`; undoing an import

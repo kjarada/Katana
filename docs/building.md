@@ -21,10 +21,10 @@ programs cargo built.
 2026-11-05, by the owner's ruling that nothing run on Windows until the port
 was a working version (`docs/rust.md`, "The owner's decisions"). On
 2026-11-16 the owner asked for the Windows build, which lifts that ruling.
-The native build in MSYS2 UCRT64 ("Windows", below) is up: clippy and the
-whole release build pass there (rustc 1.99, 2026-11-16); its test results
-are not yet in, so this document does not yet say that the suite passes on
-Windows. The WSL build is the
+The native build in MSYS2 UCRT64 ("Windows", below) is up: clippy, the
+whole release build and the whole suite pass there (rustc 1.99, 2026-11-16:
+cargo test 9,353 passed and none failed, the runner's suite 821 of 821; at
+v0.4.0, 2026-11-25, 10,072 and 835 of 835). The WSL build is the
 distribution Ubuntu-24.04 with the conda-forge prefix of
 `tools/setup_linux_toolchain.py` in `/opt/katana-toolchain`; its setup, as
 root, is `docs/rust.md`, "WSL, where the port is built".
@@ -278,7 +278,9 @@ cargo build --locked --workspace --release
 `-D_LIBCPP_DISABLE_AVAILABILITY` because libc++'s availability markup refuses
 functions the SYSTEM libc++ of the deployment target lacks, and the programs
 load conda-forge's, which the package carries (conda-forge's documented
-remedy). This recipe is the release job's and has not been run.
+remedy). This recipe is the release job's, which built, tested and
+packaged v0.4.0 with it (2026-11-25); it has not been run on a machine of the
+owner's.
 
 **Claude Code cloud sessions** run `.claude/hooks/session-start.sh` when they
 start, which runs the setup script into `/opt/katana-toolchain`.
@@ -337,8 +339,8 @@ cmake --preset release -DKATANA_PROGRAMS=$(cygpath -m "$PWD/target/release")
 ctest --preset release --parallel 14
 ```
 
-Clippy and the release build pass this way (2026-11-16, rustc 1.99); the
-results of cargo's tests and the runner's suite on Windows are not yet in.
+Clippy, the release build, cargo's tests and the runner's suite pass this way
+(2026-11-16, rustc 1.99; the counts are in "Where it is built").
 
 **Running what cargo built.** The programs in `target/release` load GDAL,
 PDAL, PROJ, SQLite, libcurl and the GCC runtime as DLLs of
@@ -383,7 +385,7 @@ On ARM64, MSYS2's CLANGARM64 environment has the same libraries with clang
 and libc++ and a Rust built for them (`mingw-w64-clang-aarch64-rust`); the
 shims are then compiled with `CC=clang CXX=clang++`, as the release job does.
 That has not been run on a machine of the owner's; the release job is where
-it is first tried.
+it runs, and its ARM64 job built, tested and packaged v0.4.0 so (2026-11-25).
 
 ## What cargo builds
 

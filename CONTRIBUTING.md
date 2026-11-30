@@ -14,8 +14,8 @@ You contribute under it and keep your copyright.
 1. **Build once.** [README, Quick start](README.md#quick-start) has the
    toolchain and the commands: Katana is one Cargo workspace at the
    checkout's root, built with `cargo build --release` on Linux or in WSL,
-   or natively on Windows in MSYS2 UCRT64 (`docs/building.md`, "Windows";
-   that build passes; its test results are not yet in). To work on one crate,
+   or natively on Windows in MSYS2 UCRT64 (`docs/building.md`, "Windows").
+   To work on one crate,
    `cargo build -p <crate>` and `cargo test -p <crate>` build and test only
    it and what it stands on.
 2. **Run something.** [README, Try it](README.md#try-it) runs a command line, a

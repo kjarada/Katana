@@ -5,14 +5,15 @@ Rules 5 and 6 there: measure in Release, record both numbers, and never claim
 a speed-up that was not measured. This file is where the numbers live, and
 how a comparison is made is `docs/testing.md`, "Benchmarks".
 
-**Every figure below is the C++ build's.** They were measured in September
+**Every figure down to "Changes of 2026-11-21, measured" is the C++ build's;
+from that heading on they are the Rust's.** The C++ figures were measured in September
 2026, when Katana was C++, on the owner's machine (Windows 11, an i7-1270P
 with 16 logical cores, GCC 16.2 in MSYS2 UCRT64, `-O3 -DNDEBUG
 -ffp-contract=off -fno-fast-math`), with Google Benchmark programs and a
 script that alternated the builds. Both went with the C++ on 2026-11-15
 (`docs/rust.md`, "The C++ is removed"). **The Rust has no twin of these
 benchmarks and has not been measured against any figure here** ("Not done");
-its own, written since, are listed there. The figures are
+its own, written since, are listed there. The C++ figures are
 kept because the Rust ports the same algorithms, culls, caches and kernels,
 bit for bit where the tests say so: each records why the code is shaped as it
 is and what a Rust benchmark should find again. None is a claim about the
@@ -1200,8 +1201,9 @@ Hot spots read on 2026-11-21 and not changed, with what each would take:
 
 ## Not done
 
-- **No Rust benchmarks.** None of the measurements above has a Rust twin,
-  so no claim about the Rust's speed can be made yet, and the first change
+- **No Rust twins of the C++ benchmarks.** None of the C++ measurements
+  above has a Rust twin, so no claim about the Rust's speed against those
+  figures can be made, and a change
   made for speed must first add the benchmark it is judged by, with the A/A
   method of `docs/testing.md`, "Benchmarks". The tables above say what each
   should find. The Rust benchmarks so far are new work, not twins,
