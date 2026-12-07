@@ -187,6 +187,79 @@ prints as 60". A template is checked when the style is stored
 (`check_label_template`): an unknown value or step is refused with its name,
 never drawn with a hole in it.
 
+### Arithmetic and joining
+
+Built on 2026-12-07 at the owner's request for "a leader whose text can be
+constructed from attributes, with concatenation of attributes and arithmetic
+too". Fields side by side already joined attributes - `{prop.size}
+{prop.material}` - so what was added is a field that WORKS OUT its value:
+`{=expression:step:step}`, `crates/katana_entity/src/template_expression.rs`.
+
+    DEPTH {=rl - prop.invert:.2f}                     DEPTH 2.25
+    A {=prop.width * prop.height:.3f} m²              A 0.125 m²
+    {=prop.material & ' DN' & prop.size:upper}        PVC DN150
+    {=max(prop.cover, 0.6):.2f}                       0.75
+    {=length - 2:mm:.0f}                              38000
+
+The expression has numbers (`2`, `.5`, `1e3`), value names as a plain field
+writes them, `+ - * /` with the usual order, brackets, a leading minus,
+`abs`, `sqrt`, `min` and `max`, text in single quotes, and `&`, which joins
+its sides as text, lowest of all (a number joined is written in its own
+format: `{='D' & prop.count}` is `D3`). Its result then takes the field's
+steps. It is one mechanism with the rest of the language: leaders' templates,
+label styles, `LEADER VALUES` and the presets read and check it, and nothing
+else of the language changed. Decisions:
+
+* **The result keeps its quantity**, so its steps still mean what they say:
+  a length plus or minus a length - or a number written in the expression -
+  is a length (`{=length - 2:mm}`), a length times a length is an area
+  (`:ha` applies), the square root of an area is a length, a count times a
+  whole number is a count, and anything else a plain number. Rejected: every
+  result a plain number, which would refuse `:mm` and `:ha` on a sum of
+  lengths, and print a sum of counts to three decimals.
+* **An angle meets an angle only.** An angle is held in radians; `{=bearing +
+  90}` would add 90 radians where the person means degrees, so it is refused
+  as it is typed. Two bearings' difference is an angle (`:dms` applies), half
+  a deflection is an angle.
+* **Absent is not zero, here too.** A value the target lacks makes the whole
+  field absent and its LINE is dropped, as a plain field's is, and a leader
+  that would say nothing names what it lacks ("no prop.cover"). Rejected:
+  reading a missing attribute as 0, which writes a depth from an invert
+  nobody measured.
+* **A property that is text but holds a number is read as one** (an
+  attribute imported as "150"); one that holds words is refused when worked
+  with, and the field prints `?` - as a step that does not apply does. So
+  does a division by nothing or the root of a negative: no number. A value
+  name the language knows is text (`layer`, `code`, `point`) is refused in
+  arithmetic as the template is typed.
+* **A name is written as a plain field writes it, blanks and all**:
+  `{=surface.Existing Ground - z:+.3f}`. A name is letters, digits, `_` and
+  `.`, running on across a blank while a name's character follows it; so a
+  property named with `-`, `(` or `,` - which an expression reads as an
+  operator - is read by a plain field only. A surface renamed to such a name
+  is not written into an expression: the leader stays reading the old name
+  and `SURFACE RENAME` counts it in its warning, as it counts one it cannot
+  write at all.
+* **Text is in single quotes**, never double: the command line has no way to
+  carry a double quote inside a quoted template ("Not yet"). A quoted text
+  cannot hold a quote, a `:` (it would start the steps) or a brace.
+* **Bounded**: 64 nested brackets or signs and 256 names, numbers and
+  operators to an expression, so a template cannot exhaust the stack of the
+  thread that paints it.
+* **Checked as it is typed** (`check_template`): it parses, every name is a
+  value the label kind or a leader has (or a `prop.NAME`), it can be worked
+  out of values of those quantities, and its steps apply to what comes out -
+  a property standing in as a number, and a text step taken too when the
+  expression reads a property, since a property may be text. Refusals say
+  where: "a bracket ( is not closed", "no function 'pow' (abs, sqrt, min and
+  max are)", "layer is text, not a number".
+
+In the window the Leaders manager's note takes it as typed, previewed as it
+is typed; a value double-clicked while the note ends inside an open `{=`
+goes in as its bare name, so an expression is built by clicking its values
+and typing what goes between them, and the note's tooltip gives the syntax.
+`katana_cli` and `katana_mcp` take it in `template=` like any template.
+
 ### Label styles
 
 | Field | Meaning |
@@ -520,7 +593,9 @@ leader:
   note is its own template or its style's, never both, and a style a leader
   reads cannot be deleted (`annotation_tables::a_label_style_a_leader_reads_is_not_deleted_and_must_exist`).
 
-A plain leader's note is still exactly what was typed, braces and all.
+A plain leader's note is still exactly what was typed, braces and all. A
+smart leader's note may work its values out and join them
+(`template="DEPTH {=rl - prop.invert:.2f}"`; "Arithmetic and joining" above).
 
 ### What a leader can say
 
@@ -1291,6 +1366,7 @@ it skipped dimensions, and so does the archive exporter.
 | File | What |
 |---|---|
 | `crates/katana_entity/tests/label_text.rs` | the template language: every step, DMS carry, chainage, absent lines dropped, errors named |
+| `crates/katana_entity/tests/template_expression.rs` | expression fields: order and brackets, the functions, the quantity a result keeps (and its steps), joining, an absent value dropping the line, text read as a number or refused, `?` for no number, a name with blanks, the names a template reads, every refusal as typed, the bounds, a rename inside an expression |
 | `crates/katana_entity/tests/annotation_model.rs` | the tables' policies, text blocks, label values of every kind, anchors, the new kinds' validation, bounds and transforms |
 | `crates/katana_commands/tests/annotation_tables.rs` | the table commands, a style in use refused with its user, the change-set guards |
 | `crates/katana_storage/tests/annotation_storage.rs` | migration 11 and saving twice |
@@ -1312,9 +1388,9 @@ it skipped dimensions, and so does the archive exporter.
 | `qt_labels_are_made_edited_and_reported_in_the_window_headless` | the window end to end: `LBL` answered on the command line, the Properties rows, Edit Label's line through the one executor, the layout report, the Annotate menu |
 | `cli.label_layout_names_the_label_that_found_no_room` | `katana_cli`: the suppressed record, and a pinned label placed |
 | `crates/katana_entity/tests/leader_values.rs` | Along and Inside anchors, the nearest place, what a leader can say of every kind of target, the leader template check, validation, the version-3 blob and JSON; the degenerate cases - a fraction that is no number, a repeated vertex, a figure of no area, no place at all - and a national grid's magnitudes |
-| `crates/katana_cad/tests/annotation_drawing_verbs/smart_leaders.rs` | the LEADER verbs end to end: templates, label styles, `#id@x,y`, `.inside` and `.alongN:T`, a backslash typed, VALUES, LIST, SET, ATTACH, DETACH, FREEZE, PROP, FOR, ALIGN, BALLOON FOR and RENUMBER; following stretches and moves, going with the target, copies |
+| `crates/katana_cad/tests/annotation_drawing_verbs/smart_leaders.rs` | the LEADER verbs end to end: templates, label styles, `#id@x,y`, `.inside` and `.alongN:T`, a backslash typed, VALUES, LIST, SET, ATTACH, DETACH, FREEZE, PROP, FOR, ALIGN, BALLOON FOR and RENUMBER; following stretches and moves, going with the target, copies; a note worked out and joined from a pit's attributes following them (`a_note_worked_out_of_the_pits_attributes_follows_them`) |
 | `crates/katana_cad/tests/drawtools/modify_transform.rs` | (`copying_tools::a_callout_copied_with_its_pit_reads_the_pits_copy`) the Copy, Rotate and Scale with Copy, and polar Array tools copy a callout as one of its pit's copy |
-| `tests/cli/CMakeLists.txt` | `cli.a_smart_leader_is_saved_with_the_point_it_reads` and the tests after it: the verbs through `katana_cli` - saved, opened by another process and read afresh, an exact along, balloons numbered again, a refusal stopping and failing the script |
+| `tests/cli/CMakeLists.txt` | `cli.a_smart_leader_is_saved_with_the_point_it_reads` and the tests after it: the verbs through `katana_cli` - saved, opened by another process and read afresh, an exact along, a note worked out and joined from attributes (`cli.a_leader_note_is_worked_out_and_joined_from_attributes`), balloons numbered again, a refusal stopping and failing the script |
 | `crates/katana_cad/tests/annotools/smart_leader_tool.rs` | the Leader tool: a tip put on what it is clicked on, fields checked as typed, a note that would say nothing refused |
 | `crates/katana_cad/tests/annotation/leader_edit.rs` | the shared edits: an unchanged edit is no command, what cannot be made is refused rather than skipped (negative sizes too), a label style's look lent, attaching (and again, no command), the value rows, where a leader goes on an entity (and a tip put on one, inside a lot), LEADER FOR's and ALIGN's refusals, a numbered balloon kept a circle and the largest number refusing a next |
 | `crates/katana_entity/tests/leader_context_values.rs` | what a leader reads of the drawing through a fake context of planes and a straight alignment: a surface's level and the difference, cut and fill (one line, on the surface a fill of nothing), a name with a blank, station, offset, profile and its difference, every refusal's reason, no context, every value listed, the template check of each kind, `+.Nf` |
@@ -1326,7 +1402,7 @@ it skipped dimensions, and so does the archive exporter.
 | `crates/katana_app/tests/mcp/mcp_server.rs` | `mcp_server::the_leaders_tool_gives_what_each_leader_says_and_the_presets`, and `mcp_server::the_leaders_tool_takes_a_scope_and_filter_and_says_how_many_leaders_it_took`: a layer, an area given alone, a filter, a scope that takes none giving none, a filter alone on the selection, and the refusals (ids with a scope, a layer that is not there, VIEW, an area that is not four numbers) |
 | `crates/katana_cad/tests/annotation_drawing_verbs/leader_scope.rs` | the leader verbs over the shared scope and filter, each value worked out by hand: LIST (a layer, an area, a filter, the selection, the window's view with its hidden layers), VALUES, SET, FREEZE, DETACH, PROP (two leaders on one pit set it once), ALIGN, FOR and BALLOON FOR and RENUMBER; a scope that takes nothing is said and never means "all"; the refusals (ids with a scope, two scopes, a missing layer, VIEW headless, an edit of an empty selection); a WHERE key after WHERE is the condition; `SURFACE RENAME` rewriting the notes that read the surface in its one undo step (any case, steps and doubled braces kept, a locked layer or an unwritable name left and warned), `ALIGN DELETE`'s warning, `rename_leader_reads` for an alignment, `rename_template_fields`; the anchor words the dialog writes read back as the same place; and the JSON writer handed a byte that is not UTF-8 |
 | `tests/cli/CMakeLists.txt` | `cli.leaders_take_a_scope_and_say_how_many_they_took`, `cli.leaders_named_by_id_and_by_scope_are_refused`, `cli.balloons_of_one_layer_are_numbered_again_by_scope`; `tests/cli/geo/leaders.cmake` adds `cli.renaming_a_surface_moves_its_leaders_and_removing_it_warns` |
-| `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor, a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, each menu entry's tab |
+| `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor (inside an open `{=` as bare names, an expression built so), a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, each menu entry's tab |
 | `crates/katana_window/tests/annotation/leader_manager_lines.rs` | the Leaders manager hands lines to the executor and changes nothing itself: the options of a change written exactly (2.3456 not cut), a note's line break and backslash, a double quote refused with a sentence naming the field and nothing run, an untouched form running no line, no executor said, each button's line (SET of only what changed, FREEZE, DETACH, ATTACH along, PROP, FOR, BALLOON FOR, ALIGN, RENUMBER), the list and the For Selection and Arrange tabs taking a layer, a filter or the whole drawing from the shared controls, and the reply's report |
 | `crates/katana_dxf/tests/writer.rs` | paper-sized text at the scale, drawn annotation, labels with no room |
 | `crates/katana_window/tests/plan_painting/leader_preview.rs` | a smart leader painted as a preview or a grip drag with the drawing it reads says its note, a plain one and one whose target is gone are as they were |
@@ -1405,3 +1481,11 @@ it skipped dimensions, and so does the archive exporter.
   The project-wide limit, as for sheets (`docs/plotting.md`). The Leaders
   manager says so in its problem line, naming the field, rather than send a
   line that sets something else.
+* **Expressions** ("Arithmetic and joining") have no condition (no "if
+  this, else that" beyond a line dropped when a value is absent), no power
+  or rounding function besides the format steps, and no units on a number
+  written in them (a number takes the quantity of what it meets, in model
+  units). A property whose name holds a character an expression reads as an
+  operator (`-`, `(`, `,`) or a blank at its end is read by a plain field
+  only, and a double-click in the Leaders manager always adds at the end of
+  the note, inside an expression or not.

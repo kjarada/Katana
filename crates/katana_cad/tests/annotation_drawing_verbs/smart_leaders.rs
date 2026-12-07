@@ -152,6 +152,54 @@ mod smart_leaders {
     }
 
     #[test]
+    fn a_note_worked_out_of_the_pits_attributes_follows_them() {
+        let mut s = Session::default();
+        let pit = add(
+            &mut s,
+            point_at(pt(10.0, 10.0)),
+            PropertyMap::from([
+                (String::from("elevation"), PropertyValue::Real(12.5)),
+                (String::from("invert"), PropertyValue::Real(10.25)),
+                (
+                    String::from("material"),
+                    PropertyValue::Text(String::from("PVC")),
+                ),
+                (String::from("size"), PropertyValue::Integer(150)),
+            ]),
+        );
+        // Depth 12.5 - 10.25 = 2.25; the size an integer, written as one.
+        s.run(
+            &(format!("LEADER #{pit} 20,20 ")
+                + "template=\"DEPTH {=rl - prop.invert:.2f}\\nPIPE {=prop.material & ' DN' & prop.size}\""),
+        );
+        let leader = s.last();
+        assert!(s.leader(leader).fields);
+        assert_eq!(note(&s, leader), "DEPTH 2.25\nPIPE PVC DN150");
+
+        // The attribute changed, through the leader, in one step: 12.5 - 11 = 1.5.
+        let before = s.steps();
+        let set = s.run(&format!("LEADER PROP {leader} SET invert 11"));
+        assert_eq!(s.steps(), before + 1);
+        assert!(set.contains("DEPTH 1.50"), "{set}");
+        assert_eq!(note(&s, leader), "DEPTH 1.50\nPIPE PVC DN150");
+        // An attribute removed drops the line that reads it.
+        s.run(&format!("LEADER PROP {leader} DELETE material"));
+        assert_eq!(note(&s, leader), "DEPTH 1.50");
+
+        // What the pit does not carry is named, and a malformed expression is
+        // refused as it is typed; nothing is made.
+        let count = s.document.model().entities.size();
+        let at = format!("LEADER #{pit} 5,5 ");
+        let why = s.refusal(&(at.clone() + "template=\"{=rl - prop.cover:.2f}\""));
+        assert!(why.contains("no prop.cover"), "{why}");
+        let why = s.refusal(&(at.clone() + "template=\"{=rl - :.2f}\""));
+        assert!(why.contains("a value is missing"), "{why}");
+        let why = s.refusal(&(at + "template=\"{=layer * 2}\""));
+        assert!(why.contains("layer is text"), "{why}");
+        assert_eq!(s.document.model().entities.size(), count);
+    }
+
+    #[test]
     fn a_tip_on_a_line_stays_at_its_place_along_it() {
         let mut s = Session::default();
         let line = add(

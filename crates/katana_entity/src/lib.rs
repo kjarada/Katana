@@ -35,6 +35,7 @@ pub mod style_library;
 pub mod survey_map;
 pub mod table_usage;
 pub mod tables;
+pub mod template_expression;
 pub mod text_block;
 
 pub use annotation::{

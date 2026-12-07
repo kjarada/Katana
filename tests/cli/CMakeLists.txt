@@ -960,6 +960,14 @@ if(KATANA_TEST_CLI)
                 -c "LEADER #1.along3:1 -20,-20 template=\"CH {chainage:.0f}\""
                 -c "BALLOON 30,0 35,5" -c "BALLOON 10,20 15,25"
                 -c "BALLOON RENUMBER start=10 order=x")
+    # A note worked out of attributes: 10.25 - 1.75 = 8.50, and two texts joined.
+    add_test(NAME cli.a_leader_note_is_worked_out_and_joined_from_attributes
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "POINT 0,0" -c "SELECT 1" -c "PROP SET invert 10.25"
+                -c "PROP SET material PVC" -c "PROP SET class SN8"
+                -c "LEADER #1 5,5 template=\"IL {=prop.invert - 1.75:.2f} {=prop.material & '-' & prop.class}\"")
+    set_tests_properties(cli.a_leader_note_is_worked_out_and_joined_from_attributes PROPERTIES
+        PASS_REGULAR_EXPRESSION "created leader id=2 text=\"IL 8.50 PVC-SN8\" associative=yes target=1")
     add_test(NAME cli.a_leader_that_would_say_nothing_stops_the_script
         COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
                 ${KATANA_PROGRAM_katana_cli} -c "POINT 0,0"

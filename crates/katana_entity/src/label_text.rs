@@ -16,6 +16,10 @@
 //! lower). "{{" and "}}" are literal braces. A value with no format step is
 //! printed in its quantity's own format.
 //!
+//! A field written `{=...}` is an EXPRESSION of values (template_expression.rs):
+//! `{=prop.invert - prop.depth:.3f}`, `{=prop.size & ' ' & prop.material}`.
+//! Its result takes the field's steps as a value would.
+//!
 //! ABSENT IS NOT ZERO: a line of the template with a field whose value the
 //! target does not have is DROPPED, and a label whose every line is dropped is
 //! not drawn. "RL {z:.3f}" never prints "RL 0.000" for a point that has no RL.
@@ -32,6 +36,7 @@ use crate::annotation::LabelKind;
 use crate::dimension_text::format_measurement;
 use crate::entity::to_string;
 use crate::tables::DimensionStyle;
+use crate::template_expression::{Failure, parse_expression};
 use crate::text_block::text_lines;
 
 /// What a value is, which says which steps apply to it and how it is printed
@@ -120,6 +125,47 @@ fn parse_field(inside: &str) -> Field<'_> {
         name,
         steps: parts.collect(),
     }
+}
+
+/// The expression of a field written `{=...}` (template_expression.rs), the
+/// text after its '='; None for a field naming one value.
+fn expression_text(name: &str) -> Option<&str> {
+    name.strip_prefix('=')
+}
+
+/// The value names a field reads: its own name, or every name its expression
+/// reads. An expression that does not parse reads none.
+fn field_names(name: &str) -> Vec<String> {
+    match expression_text(name) {
+        Some(text) => parse_expression(text)
+            .map(|expression| expression.names().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default(),
+        None => vec![name.to_owned()],
+    }
+}
+
+/// What a field prints of `values`: None when a value it reads is absent
+/// (its line is dropped), "?" when it cannot be printed.
+fn fill_field(field: &Field<'_>, values: &LabelValues) -> Option<String> {
+    let value = match expression_text(field.name) {
+        Some(text) => {
+            let Ok(expression) = parse_expression(text) else {
+                return Some(String::from("?"));
+            };
+            let value = match expression.evaluate(&|name: &str| values.get(name).cloned()) {
+                Ok(value) => value,
+                Err(Failure::Absent(_)) => return None,
+                Err(Failure::Invalid(_)) => return Some(String::from("?")),
+            };
+            if value.quantity != LabelQuantity::Text && !value.number.is_finite() {
+                // A division by nothing, the root of a negative: no number to print.
+                return Some(String::from("?"));
+            }
+            value
+        }
+        None => values.get(field.name)?.clone(),
+    };
+    Some(apply(&value, &field.steps).unwrap_or_else(|_| String::from("?")))
 }
 
 /// std::from_chars for an int: decimal digits with an optional '-', the whole
@@ -420,6 +466,47 @@ pub fn label_value_names(kind: LabelKind) -> Vec<&'static str> {
     }
 }
 
+/// Checks an expression field `{=text:steps}` with no target to ask: it
+/// parses, every name is one `quantity_of_name` knows or a prop.NAME, it can
+/// be worked out of values of those quantities (no text where a number must
+/// be, no angle beside a plain number) and its steps apply to what comes out.
+/// A property stands in as a number; since a property may be text, a step
+/// that applies to text is taken too when the expression reads one.
+fn check_expression(
+    text: &str,
+    steps: &[&str],
+    quantity_of_name: &dyn Fn(&str) -> Option<LabelQuantity>,
+    unknown_value: &dyn Fn(&str) -> String,
+) -> Result<(), String> {
+    let expression = parse_expression(text)?;
+    let mut reads_property = false;
+    for name in expression.names() {
+        if is_property_name(name) {
+            reads_property = true;
+        } else if quantity_of_name(name).is_none() {
+            return Err(unknown_value(name));
+        }
+    }
+    let stand_in = |name: &str| {
+        if is_property_name(name) {
+            return Some(LabelValue::of(LabelQuantity::Number, 1.0));
+        }
+        Some(match quantity_of_name(name)? {
+            LabelQuantity::Text => LabelValue::of_text(""),
+            quantity => LabelValue::of(quantity, 1.0),
+        })
+    };
+    let value = match expression.evaluate(&stand_in) {
+        Ok(value) => value,
+        Err(Failure::Invalid(why) | Failure::Absent(why)) => return Err(why),
+    };
+    match apply(&value, steps) {
+        Ok(_) => Ok(()),
+        Err(_) if reads_property && apply(&LabelValue::of_text(""), steps).is_ok() => Ok(()),
+        Err(why) => Err(why),
+    }
+}
+
 /// The same check as check_label_template against any set of values - a
 /// label kind's, a leader's (leader_values.rs): `quantity_of_name` says what a
 /// value name is, None for a name there is no such value, and the refusal of
@@ -443,6 +530,14 @@ pub fn check_template(
             let field = parse_field(inside);
             if field.name.is_empty() {
                 problem = String::from("an empty field {}");
+                return;
+            }
+            if let Some(text) = expression_text(field.name) {
+                if let Err(why) =
+                    check_expression(text, &field.steps, quantity_of_name, unknown_value)
+                {
+                    problem = format!("{{{inside}}}: {why}");
+                }
                 return;
             }
             if is_property_name(field.name) {
@@ -508,15 +603,15 @@ pub fn template_fields(template_text: &str) -> Vec<String> {
         let mut found = Vec::new();
         let balanced = walk(line, |piece| {
             if let Piece::Field(inside) = piece {
-                found.push(parse_field(inside).name);
+                found.extend(field_names(parse_field(inside).name));
             }
         });
         if !balanced {
             return Vec::new();
         }
         for name in found {
-            if !name.is_empty() && !names.iter().any(|known| known == name) {
-                names.push(name.to_owned());
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
             }
         }
     }
@@ -556,12 +651,23 @@ pub fn rename_template_fields(
             }
             let field = parse_field(inside);
             result.push('{');
-            match rename(field.name) {
-                Some(renamed) => {
-                    result.push_str(&renamed);
-                    result.push_str(&inside[field.name.len()..]);
+            if let Some(text) = expression_text(field.name) {
+                // Each name the expression reads, where it is written; one that
+                // does not parse names nothing and is kept as it was.
+                result.push('=');
+                match parse_expression(text) {
+                    Ok(expression) => result.push_str(&expression.rename(text, rename)),
+                    Err(_) => result.push_str(text),
                 }
-                None => result.push_str(inside),
+                result.push_str(&inside[field.name.len()..]);
+            } else {
+                match rename(field.name) {
+                    Some(renamed) => {
+                        result.push_str(&renamed);
+                        result.push_str(&inside[field.name.len()..]);
+                    }
+                    None => result.push_str(inside),
+                }
             }
             result.push('}');
             i = close + 1;
@@ -589,17 +695,10 @@ pub fn format_label(template_text: &str, values: &LabelValues) -> String {
         let mut absent = false;
         let balanced = walk(line, |piece| match piece {
             Piece::Text(literal) => text.push_str(literal),
-            Piece::Field(inside) => {
-                let field = parse_field(inside);
-                let Some(found) = values.get(field.name) else {
-                    absent = true;
-                    return;
-                };
-                match apply(found, &field.steps) {
-                    Ok(formatted) => text.push_str(&formatted),
-                    Err(_) => text.push('?'),
-                }
-            }
+            Piece::Field(inside) => match fill_field(&parse_field(inside), values) {
+                Some(filled) => text.push_str(&filled),
+                None => absent = true,
+            },
         });
         if !balanced {
             text = line.to_owned();

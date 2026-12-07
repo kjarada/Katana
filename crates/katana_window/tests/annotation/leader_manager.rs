@@ -217,6 +217,54 @@ mod leader_manager {
     }
 
     #[test]
+    fn inside_an_open_expression_a_double_clicked_value_goes_in_as_its_name() {
+        let mut host = interpreter_host();
+        let pit = run(&mut host, "POINT 0,0");
+        run(&mut host, &format!("SELECT {pit}"));
+        run(&mut host, "PROP SET width 0.5");
+        run(&mut host, "PROP SET height 0.25");
+        let id = run(
+            &mut host,
+            &format!("LEADER #{pit} 5,5 template=\"A {{id}}\""),
+        );
+        let mut bench = manager(host);
+        assert!(show(&mut bench, id));
+        // "A = {=" typed, then width double-clicked, " *" typed, height double-clicked: the
+        // names go in bare, a blank put before one that does not follow "=", "(" or a blank.
+        bench.fill("leaderNote", "A = {=");
+        bench
+            .dialog
+            .insert_value(bench.host.document(), "prop.width");
+        bench.draw();
+        bench.fill("leaderNote", &format!("{} *", bench.value("leaderNote")));
+        bench
+            .dialog
+            .insert_value(bench.host.document(), "prop.height");
+        bench.draw();
+        assert_eq!(bench.value("leaderNote"), "A = {=prop.width * prop.height");
+        bench.fill(
+            "leaderNote",
+            &format!("{}:.3f}} m2", bench.value("leaderNote")),
+        );
+        // 0.5 x 0.25 = 0.125.
+        assert_eq!(bench.dialog.preview(), "A = 0.125 m2");
+        // Once the field is closed a value is a field of its own again.
+        bench.dialog.insert_value(bench.host.document(), "id");
+        bench.draw();
+        assert_eq!(
+            bench.value("leaderNote"),
+            "A = {=prop.width * prop.height:.3f} m2{id}"
+        );
+        bench.fill("leaderNote", "A = {=prop.width * prop.height:.3f} m2");
+        assert!(
+            bench.dialog.apply(&mut bench.host),
+            "{}",
+            bench.dialog.problem()
+        );
+        assert_eq!(says(&bench, id), "A = 0.125 m2");
+    }
+
+    #[test]
     fn an_untouched_form_is_no_step_and_what_its_widgets_cannot_hold_is_kept() {
         let mut host = interpreter_host();
         let line = run(&mut host, "LINE 0,0 40,0");

@@ -2768,6 +2768,8 @@ LabelStyle LABELSTYLE LIST | NEW name kind=point|segment|arc|area|chainage [text
           template: {value:step:step} e.g. {bearing:dms} {distance:.3f}  {area:ha:.4f}
           RL {z:.3f}  {chainage:ch}; steps m mm km ft m2 ha km2 ac deg rad gon dms dms.N dm qb
           ch .Nf upper lower; a line with a value the target lacks is dropped
+          {=expr:steps} works a value out: + - * / ( ) abs sqrt min max, & joins as text,
+          'quoted' text - {=prop.invert - prop.depth:.3f}  {=prop.material & ' ' & prop.size}
 Label     LABEL id [id...] style= [part=N] [layer=] [at=x,y] [text=]  (SELECTION for the
           selection) | LABEL ALIGN name style= [layer=] | LIST [id...] | SET id [style=
           at=x,y|none text=|none layer=] | DELETE id... | LAYOUT [scale=N] [collisions=on|off]
@@ -2784,7 +2786,9 @@ Leader    LEADER p p [p...] [text= | template= | labelstyle=] [arrow=closed|open
           a SMART leader's tip is on an entity (#id...) and its note is read off it every
           time it is drawn: template="IL {prop.invert:.3f}\n{length:.2f} m" (the label
           template language), or labelstyle=name (that style's template); a line naming a
-          value the entity lacks is dropped. A tip inside an outline (#id.inside) ends in a dot.
+          value the entity lacks is dropped. {=...} works a value out of attributes and joins
+          them: template="DEPTH {=rl - prop.invert:.2f}". A tip inside an outline
+          (#id.inside) ends in a dot.
           A note may also read the drawing's surfaces and alignments at the tip: {surface.NAME}
           the level, {dsurface.NAME} the target's z above it, {cut.NAME} {fill.NAME} (one is
           present), {station.NAME} {offset.NAME} (left +), {profile.NAME} {dprofile.NAME}; NAME

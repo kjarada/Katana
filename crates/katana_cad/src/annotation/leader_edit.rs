@@ -1534,6 +1534,13 @@ pub fn rename_leader_reads(
         if rewritten == leader.text {
             return; // renamed to its own spelling: nothing to say
         }
+        // An expression field ({=surface.Ground - z}) keeps a name it could
+        // not read as one ("Ground-2" reads as a subtraction): a template that
+        // still reads the old name was not followed.
+        if !same_name(kind, from, to) && template_reads(kind, from, &rewritten) {
+            result.unfollowed += 1;
+            return;
+        }
         let mut changed = entity.clone();
         leader_of_mut(&mut changed).text = rewritten;
         changes.modify.push(changed);

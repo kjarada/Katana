@@ -206,6 +206,36 @@ const NOT_APPLIED: &str =
 /// The views the scopes' "What a view shows" lists, shared by the three scopes.
 pub type LeaderViews = Rc<dyn Fn() -> Vec<ScopeFilterView>>;
 
+/// Whether `note` ends inside an expression field it opened - "{=" and no ':' or '}' after it -
+/// where a value is written as its bare name. "{{" and "}}" are literal braces.
+fn ends_in_open_expression(note: &str) -> bool {
+    let bytes = note.as_bytes();
+    let mut expression_from: Option<usize> = None;
+    let mut in_field = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' if !in_field && bytes.get(i + 1) == Some(&b'{') => i += 1,
+            b'}' if !in_field && bytes.get(i + 1) == Some(&b'}') => i += 1,
+            b'{' if !in_field => {
+                in_field = true;
+                expression_from = (bytes.get(i + 1) == Some(&b'=')).then_some(i + 2);
+            }
+            b'}' if in_field => {
+                in_field = false;
+                expression_from = None;
+            }
+            b'\n' => {
+                in_field = false;
+                expression_from = None;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    in_field && expression_from.is_some_and(|from| !note[from.min(note.len())..].contains(':'))
+}
+
 // ---- the lines the dialog hands to the executor -----------------------------------------------
 //
 // Pure functions of plain data, so a test checks the very line without a window. Each fails with
@@ -628,8 +658,17 @@ impl NoteForm {
         }
     }
 
-    /// "{name}" put into the note at its cursor (its end).
+    /// "{name}" put into the note at its cursor (its end) - or, while the note ends inside an
+    /// expression field it has opened ("{=prop.width * "), the name alone, so an expression is
+    /// built by double-clicking its values and typing what goes between them.
     fn insert_field(&mut self, name: &str) {
+        if ends_in_open_expression(&self.note) {
+            if !self.note.ends_with(['=', '(', ' ']) {
+                self.note.push(' ');
+            }
+            self.note.push_str(name);
+            return;
+        }
         self.note.push('{');
         self.note.push_str(name);
         self.note.push('}');
@@ -2907,6 +2946,12 @@ impl LeaderManagerDialog {
                             rows: 3,
                             monospace: false,
                         },
+                    )
+                    .on_hover_text(
+                        "A template reads the entity: {prop.size} {prop.material} joins two \
+                         attributes; {=prop.invert - prop.depth:.3f} works one out (+ - * / ( ) \
+                         abs sqrt min max; & joins as text; 'quoted' text). Double-click a value \
+                         to put it in - inside an open {= it goes in as its name.",
                     )
                     .changed();
                 });
