@@ -29,7 +29,12 @@ set -euo pipefail
 if [ "${1:-}" = "--beside" ]; then
     stage=build/windows/Katana
     bash "$0" target/release "$stage" >/dev/null
-    cp -f "$stage"/bin/*.dll target/release/
+    # Only a DLL that differs is copied: one already in place is left untouched, so a file
+    # something else holds open for a moment (a virus scanner reading the DLLs) no longer fails
+    # the run with "Device or resource busy", as it did twice on 2026-12-07.
+    for dll in "$stage"/bin/*.dll; do
+        cmp -s "$dll" "target/release/${dll##*/}" || cp -f "$dll" target/release/
+    done
     for old in target/release/*.dll; do
         [ -f "$old" ] || continue
         [ -f "$stage/bin/${old##*/}" ] || rm -f "$old"
