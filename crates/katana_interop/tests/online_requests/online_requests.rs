@@ -161,6 +161,48 @@ mod online_web {
     }
 
     #[test]
+    fn a_service_silent_for_over_half_a_minute_before_it_answers_is_still_heard() {
+        // An ArcGIS query is worked out whole before its first byte is sent;
+        // NSW's cadastre took 60 s so on 2026-12-07. A server on the loopback
+        // holds its answer 35 s: past the 30 s a low-speed limit once ended
+        // such a transfer at, and well within the request's own 60 s.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().expect("the port bound").port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("the fetch's connection");
+            let mut head = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).expect("the request");
+                if read == 0 {
+                    break;
+                }
+                head.extend_from_slice(&chunk[..read]);
+            }
+            std::thread::sleep(Duration::from_secs(35));
+            // The client may have given up already; what it got is the test's.
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                  Content-Length: 13\r\nConnection: close\r\n\r\n{\"answer\":42}",
+            );
+        });
+        let request = HttpRequest {
+            url: format!("http://127.0.0.1:{port}/query"),
+            timeout_seconds: 60,
+            retries: 0,
+            ..HttpRequest::default()
+        };
+        let answered = must(http_fetch(&request, None, None));
+        assert_eq!(answered.status, 200);
+        assert_eq!(answered.body, b"{\"answer\":42}");
+        server.join().expect("the server thread");
+    }
+
+    #[test]
     fn a_stopped_fetch_ends_as_cancelled_before_any_request() {
         let stop = AtomicBool::new(true);
         let stopped = refused(

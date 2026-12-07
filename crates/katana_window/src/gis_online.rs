@@ -121,6 +121,34 @@ fn error_line(verb: OnlineVerb, message: &str) -> String {
     )
 }
 
+/// The error a job's work failed with, kept beside the job: its report carries only the text,
+/// and a reply needs the code and the context too - an agent tells a timeout from a refusal by
+/// the code.
+type KeptError = Arc<Mutex<Option<katana_core::Error>>>;
+
+fn keep_error<T>(kept: &KeptError, result: Result<T>) -> Result<T> {
+    if let Err(error) = &result {
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.clone());
+    }
+    result
+}
+
+/// The reply for a job that did not finish: the work's own error through `format_error`, as
+/// every refusal before a job is; "cancelled", or the report's words for a failure the work did
+/// not return (a panic), otherwise.
+fn failure_line(verb: OnlineVerb, report: &JobReport, kept: &KeptError) -> String {
+    if report.outcome == JobOutcome::Failed
+        && let Some(error) = kept.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+    {
+        return format_error(verb, error);
+    }
+    if report.outcome == JobOutcome::Cancelled {
+        error_line(verb, "cancelled")
+    } else {
+        error_line(verb, &report.error)
+    }
+}
+
 /// A reply as the log takes it: without the line breaks it ends on.
 fn reply(host: &mut dyn Host, text: &str, is_error: bool) {
     host.log(text.trim_end_matches('\n'), is_error);
@@ -399,10 +427,14 @@ impl Core {
         let environment = self.environment(host);
         let found: Arc<Mutex<Vec<CkanResource>>> = Arc::new(Mutex::new(Vec::new()));
         let found_by_work = Arc::clone(&found);
+        let kept: KeptError = Arc::default();
+        let kept_by_work = Arc::clone(&kept);
         let work = job_work(move |control: &JobControl| {
             control.set_stage("Searching");
-            let resources =
-                search_catalogue(&layer, &words, &environment, Some(control.stop_flag()))?;
+            let resources = keep_error(
+                &kept_by_work,
+                search_catalogue(&layer, &words, &environment, Some(control.stop_flag())),
+            )?;
             *found_by_work.lock().unwrap_or_else(PoisonError::into_inner) = resources;
             Ok(None)
         });
@@ -419,7 +451,7 @@ impl Core {
                 } else {
                     report.error.clone()
                 };
-                reply(host, &error_line(OnlineVerb::Layers, &why), true);
+                reply(host, &failure_line(OnlineVerb::Layers, report, &kept), true);
                 events.borrow_mut().push(OnlineEvent::Status(why, true));
             }
         });
@@ -436,9 +468,14 @@ impl Core {
         let found: Arc<Mutex<OnlineProvider>> = Arc::new(Mutex::new(OnlineProvider::default()));
         let found_by_work = Arc::clone(&found);
         let address = String::from(url);
+        let kept: KeptError = Arc::default();
+        let kept_by_work = Arc::clone(&kept);
         let work = job_work(move |control: &JobControl| {
             control.set_stage("Reading the service's description");
-            let provider = discover_online(&address, &environment, Some(control.stop_flag()))?;
+            let provider = keep_error(
+                &kept_by_work,
+                discover_online(&address, &environment, Some(control.stop_flag())),
+            )?;
             *found_by_work.lock().unwrap_or_else(PoisonError::into_inner) = provider;
             Ok(None)
         });
@@ -450,7 +487,7 @@ impl Core {
                 } else {
                     report.error.clone()
                 };
-                reply(host, &error_line(OnlineVerb::Custom, &why), true);
+                reply(host, &failure_line(OnlineVerb::Custom, report, &kept), true);
                 events.borrow_mut().push(OnlineEvent::Status(why, true));
                 return;
             }
@@ -578,6 +615,8 @@ impl Core {
         };
         let timed_out = Arc::new(AtomicBool::new(false));
         let timed_out_by_work = Arc::clone(&timed_out);
+        let kept: KeptError = Arc::default();
+        let kept_by_work = Arc::clone(&kept);
         let title = format!("Online: {} - {}", layer.provider_title, layer.title);
         let work = job_work(move |control: &JobControl| {
             let _ = prune_cache(&environment.cache_directory, CACHE_DAYS, CACHE_BYTES);
@@ -611,7 +650,8 @@ impl Core {
                     fetch_online_layer(&layer, &options, &environment, Some(stop), Some(progress));
                 ended.store(true, Ordering::Release);
                 fetched
-            })?;
+            });
+            let fetched = keep_error(&kept_by_work, fetched)?;
             Ok(Some(job_apply(move |host: &mut dyn Host| {
                 apply_import(host, &layer, fetched, &target_layer, &crs_to_set, frame);
             })))
@@ -633,7 +673,7 @@ impl Core {
             if report.outcome == JobOutcome::Cancelled {
                 reply(host, &error_line(OnlineVerb::Import, "cancelled"), true);
             } else if report.outcome == JobOutcome::Failed {
-                reply(host, &error_line(OnlineVerb::Import, &report.error), true);
+                reply(host, &failure_line(OnlineVerb::Import, report, &kept), true);
             }
             let said = match report.outcome {
                 JobOutcome::Finished => {

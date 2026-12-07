@@ -181,7 +181,7 @@ nothing is truncated silently.
 | features in one import | 250 000, pages 500 | the count; choose a smaller area |
 | an Overpass area | the layer's `maxArea`, 25 km2 | the area in km2 and the limit |
 | an XML document | 64 MB | - |
-| a request | 120 s, 20 s to connect, abandoned below 16 bytes/s for 30 s | how long it waited |
+| a request | 120 s, 20 s to connect | how long it waited |
 
 ## Paging and joining
 
@@ -266,6 +266,29 @@ a headless run, and typed in the window it did nothing.
 A request is retried three times, the delay doubling from a second, for a 429,
 a 5xx, a timeout or a dropped connection - never for another 4xx, which would
 fail the same way - and a stop during the wait ends it at once.
+
+**No low-speed limit.** Until 2026-12-07 a request was also abandoned when
+it fell below 16 bytes a second for 30 s. libcurl counts the wait for the
+first byte as a stall, and an ArcGIS query, a WCS coverage or an exportImage
+is worked out whole before any of it is sent: that day NSW's cadastre took
+60 s to start answering (curl, by hand: 326 kB after 60.2 s), so every
+`nsw-spatial lots` import failed at 30 s - with a message naming the 120 s
+timeout it never reached. The request's own timeout bounds a transfer that
+really stalls (`online_web::a_service_silent_for_over_half_a_minute_before_it_answers_is_still_heard`,
+a loopback server holding its answer 35 s). **Rejected:** a longer
+low-speed window. libcurl cannot tell a server thinking from one that has
+stopped, so any window shorter than the timeout fails a slow service, and
+one as long as the timeout is no limit. The updater's exchange
+(`http_exchange`) keeps its limit: it asks GitHub, which answers at once.
+
+**A job's failure keeps its code.** An import, a catalogue search or a
+discovery that fails in its job is answered as one refused before the job
+is - `error verb=IMPORT code=NotFound message=... context=...`, by
+`format_error`. The job's report carries only the error's text, so until
+2026-12-07 those replies were `error verb=IMPORT message="NotFound: ..."` and
+an agent could not tell a timeout from a missing source without reading the
+words; the workbench now keeps the work's own `Error` beside the job
+(`qt_online_verbs_headless` imports a source that is not there).
 
 ## The dialog
 

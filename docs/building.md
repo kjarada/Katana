@@ -68,6 +68,14 @@ bash tools/build_visible.sh targets             # the release's targets this mac
 bash tools/build_visible.sh close               # close this checkout's finished windows
 ```
 
+**Clippy is the one beside the build's cargo.** The script runs the
+`cargo-clippy` in the folder of the `cargo` on `PATH` (`cargo_clippy`), not
+`cargo clippy`: cargo looks for a subcommand in `%USERPROFILE%\.cargo\bin`
+before `PATH`, and with rustup installed there (for `targets`) a native
+Windows run got rustup's proxy - another toolchain's Clippy than UCRT64's
+rustc, or, on 2026-12-07 with no rustup toolchain installed, "rustup could
+not choose a version of cargo-clippy to run" and no build at all.
+
 **The other targets, compiled here** (`targets`; the owner's request of
 2026-11-25, "github workflow is slow try to build here first for all
 targets"). The release builds five targets; a Windows machine with WSL runs

@@ -597,10 +597,12 @@ pub fn http_fetch(
         b"CONNECTTIMEOUT",
         format!("{}", request.connect_timeout_seconds.max(1)).as_bytes(),
     );
-    // A stalled transfer - under 16 bytes a second for 30 seconds - ends
-    // before the overall timeout would.
-    options.set_name_value(b"LOW_SPEED_LIMIT", b"16");
-    options.set_name_value(b"LOW_SPEED_TIME", b"30");
+    // No low-speed limit: libcurl counts the time before the first byte as
+    // a stall, and an ArcGIS query or a WCS coverage is worked out whole
+    // before any of it is sent - NSW's cadastre took 60 s to say its first
+    // byte on 2026-12-07, and a 30 s limit failed every such import while
+    // reporting the 120 s timeout it never reached. TIMEOUT bounds a
+    // transfer that really stalls.
     // Retries are this function's, below: GDAL's own would sleep through a
     // cancellation.
     options.set_name_value(b"MAX_RETRY", b"0");

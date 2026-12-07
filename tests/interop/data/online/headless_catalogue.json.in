@@ -2,4 +2,7 @@
   "licence": "test licence", "attribution": "test attribution",
   "services": [{"id": "files", "title": "Local files", "type": "file", "crs": "EPSG:4326",
     "endpoint": "file://@KATANA_ONLINE_TEST_DATA_URL@/arcgis_query_page1.geojson",
-    "layers": [{"id": "lots", "title": "Four lots", "kind": "vector"}]}]}]}
+    "layers": [{"id": "lots", "title": "Four lots", "kind": "vector"}]},
+   {"id": "gone", "title": "A file that is not there", "type": "file", "crs": "EPSG:4326",
+    "endpoint": "file://@KATANA_ONLINE_TEST_DATA_URL@/no_such_file.geojson",
+    "layers": [{"id": "missing", "title": "Missing file", "kind": "vector"}]}]}]}

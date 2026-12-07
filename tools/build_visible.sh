@@ -358,6 +358,23 @@ runner_steps() {
     "${display[@]}" ctest --test-dir "$runner" --parallel 14 --output-on-failure "$@"
 }
 
+# `cargo clippy` with the clippy beside the cargo on PATH. cargo looks for a
+# subcommand in its home's bin (%USERPROFILE%\.cargo\bin) before PATH, so on
+# a machine with rustup installed there `cargo clippy` ran rustup's proxy -
+# another toolchain's clippy than the build's, or, with no rustup toolchain
+# installed, nothing ("rustup could not choose a version of cargo-clippy",
+# 2026-12-07). Run directly, cargo-clippy drives the cargo on PATH with the
+# clippy-driver beside itself.
+cargo_clippy() {
+    local beside
+    beside="$(dirname "$(command -v cargo)")/cargo-clippy"
+    if [ -x "$beside" ]; then
+        "$beside" clippy "$@"
+    else
+        cargo clippy "$@"
+    fi
+}
+
 # The Rust workspace: `build` is clippy and the build with warnings as errors,
 # `test` is cargo test with the counts of every test binary summed. Every cargo
 # here is given the same flags - RUSTFLAGS as the caller set it, then -D
@@ -376,7 +393,7 @@ cargo_steps() {
         export CLIPPY_CONF_DIR="$PWD"
         echo "== cargo: $(command -v cargo), $(cargo --version), $(rustc --version)"
         echo "== cargo clippy --locked --workspace --all-targets --release --keep-going ${jobs[*]} -- -D warnings"
-        RUSTFLAGS="$flags" cargo clippy --manifest-path "$manifest" --locked --workspace --all-targets \
+        RUSTFLAGS="$flags" cargo_clippy --manifest-path "$manifest" --locked --workspace --all-targets \
             --release --keep-going "${jobs[@]}" -- -D warnings || return
         rust_float_guard "$flags" || return
         echo "== cargo build --locked --workspace --release ${jobs[*]}"
@@ -420,7 +437,7 @@ rust_float_guard() {
     local flags="$1" results code
     results="$(mktemp)"
     echo "== Rust float-to-text canary: the forbidden call must be diagnosed"
-    RUSTFLAGS="$flags" cargo clippy \
+    RUSTFLAGS="$flags" cargo_clippy \
         --manifest-path tests/rust_check_fixtures/float_to_string/Cargo.toml \
         --target-dir "${CARGO_TARGET_DIR:-target}/float-format-canary" \
         --release -- -D warnings 2>&1 | tee "$results"
