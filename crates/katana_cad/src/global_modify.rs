@@ -14,8 +14,8 @@
 //!         layers (with or without the layers beneath them), or the whole
 //!         drawing.
 //! WHICH   ModifyFilter: narrows what the scope holds by type, layer, style,
-//!         colour, property and text, so "every point coded TREE on the
-//!         survey layers" is one request.
+//!         colour, properties (every condition to hold) and text, so "every
+//!         point coded TREE on the survey layers" is one request.
 //! WHAT    GlobalModify: the entities' own attributes (layer, colour, style,
 //!         visibility, properties, text height, the symbol a point draws),
 //!         the layers they sit on (colour, linetype, weight, hatch,
@@ -185,6 +185,17 @@ pub fn matches_pattern(text: &str, pattern: &str) -> bool {
     p == pattern.len()
 }
 
+/// One property condition of a filter, what one `WHERE PROP=` says: with a
+/// key, an entity carrying a property of exactly that name (and, with a value
+/// too, one whose value as property_to_string prints it matches that
+/// pattern); with only a value, any property of the entity whose value
+/// matches it. With neither it asks nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PropertyCondition {
+    pub key: Option<String>,
+    pub value: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModifyFilter {
     /// Empty: every type.
@@ -198,11 +209,10 @@ pub struct ModifyFilter {
     pub style: Option<String>,
     /// The entity's own colour; an inner None is ByLayer.
     pub colour: Option<Option<Color>>,
-    /// An entity carrying this property (exact key). With `property_value`
-    /// also, its value as entity's property_to_string prints it must match
-    /// that pattern.
-    pub property: Option<String>,
-    pub property_value: Option<String>,
+    /// The property conditions, EVERY one of which an entity must meet, so
+    /// "string 15 and coded EU" is two of them (docs/cad.md, "Scope and
+    /// filter"). Empty: no property condition.
+    pub properties: Vec<PropertyCondition>,
     /// A Text entity's text, or a Dimension's override, as a pattern. Other
     /// entities do not pass when it is set.
     pub text: Option<String>,
@@ -218,8 +228,7 @@ impl ModifyFilter {
             && self.layers.is_empty()
             && self.style.is_none()
             && self.colour.is_none()
-            && self.property.is_none()
-            && self.property_value.is_none()
+            && self.properties.is_empty()
             && self.text.is_none()
             && !self.drawn_only
     }
@@ -708,27 +717,34 @@ pub fn layer_passes_filter(filter: &ModifyFilter, layer: &str) -> bool {
             .any(|pattern| matches_pattern(layer, pattern))
 }
 
-/// The filter's property conditions against `properties`: with a key, a
-/// property of exactly that name (and, with a value, one whose value as
-/// property_to_string prints it matches the pattern); with only a value, any
-/// property that does; no conditions pass anything.
-pub fn properties_pass_filter(filter: &ModifyFilter, properties: &PropertyMap) -> bool {
-    if let Some(key) = &filter.property {
+/// One property condition against `properties` (PropertyCondition says what
+/// it asks).
+fn property_condition_holds(condition: &PropertyCondition, properties: &PropertyMap) -> bool {
+    if let Some(key) = &condition.key {
         let Some(found) = properties.get(key) else {
             return false;
         };
-        return filter
-            .property_value
+        return condition
+            .value
             .as_ref()
             .is_none_or(|pattern| matches_pattern(&property_to_string(found), pattern));
     }
-    if let Some(pattern) = &filter.property_value {
+    if let Some(pattern) = &condition.value {
         // A value with no key: any property carrying it.
         return properties
             .values()
             .any(|value| matches_pattern(&property_to_string(value), pattern));
     }
     true
+}
+
+/// The filter's property conditions against `properties`: true when every one
+/// of them holds (property_condition_holds), and so when there are none.
+pub fn properties_pass_filter(filter: &ModifyFilter, properties: &PropertyMap) -> bool {
+    filter
+        .properties
+        .iter()
+        .all(|condition| property_condition_holds(condition, properties))
 }
 
 /// What `scope` and `filter` take, ascending by id. Fails with NotFound for a

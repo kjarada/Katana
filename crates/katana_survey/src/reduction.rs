@@ -48,7 +48,7 @@
 )]
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::fmt;
 
 use katana_core::error::make_error;
@@ -65,7 +65,11 @@ use crate::data_model::{
     GeodeticCoordinate, GnssSolution, HorizontalDirectionObservation, Observation, Pointing,
     RESECTION_END_METADATA, SourceRecord, SurveyPoint, SurveyProject, SurveyStation, SurveyText,
     TargetInfo, VerticalAngleObservation, ZenithAngleObservation, distance_sigma,
-    observation_kind_name, observation_source,
+    observation_kind_name, observation_pointing, observation_source,
+};
+use crate::observation_ids::{
+    NamedObservation, ObservationId, find_observation, measured_values, observation_ends,
+    without_observations,
 };
 use crate::reduction_adjust::{
     adjust_as_network, adjust_as_traverse, in_resection_block, resect_setup, resection_shortfall,
@@ -84,7 +88,7 @@ use crate::reduction_gnss::{
 };
 use crate::reduction_report::{
     AppliedCorrection, ComputationMethod, CoordinateReport, CorrectionKind, FacePairCheck,
-    MisclosureReport, ReductionReport, ReportInput, ReportObservation, ReportSetup,
+    MisclosureReport, ReductionReport, ReportInput, ReportMessage, ReportObservation, ReportSetup,
 };
 use crate::reduction_settings::{
     AdjustmentMethod, AtmosphericCorrection, ControlOrigin, FaceHandling, GridScale,
@@ -3098,7 +3102,78 @@ fn reduced_project(engine: &Engine<'_>) -> SurveyProject {
 /// AdjustmentFailure from the adjustment (no control, a datum defect,
 /// divergence), with its message. A single bad observation is NOT an error:
 /// it is rejected, and the report says which and why.
+///
+/// The observations the settings exclude (excluded_observations) are taken
+/// out of the project before anything else sees it - so no phase, the face
+/// pairing, the orientation, the resection or an adjustment, can reach one -
+/// and listed at the end of the report's observations, marked excluded. What
+/// is left of a face pair is reduced as if the file had only that: a pointing
+/// whose face-right direction alone is out keeps its face-left direction, and
+/// its zenith and distance still mean both faces; a whole face out leaves the
+/// other as a single pointing, with no pair to check. An id the file does not
+/// have leaves nothing out, and a warning says so.
 pub fn reduce_and_adjust(
+    raw: &SurveyProject,
+    settings: &ReductionSettings,
+    context: &ReductionContext,
+) -> Result<ReductionOutcome> {
+    if settings.excluded_observations.is_empty() {
+        return reduce_project(raw, settings, context);
+    }
+    validate_reduction_settings(settings)?;
+    let excluded: BTreeSet<ObservationId> =
+        settings.excluded_observations.iter().copied().collect();
+    let kept = without_observations(raw, &excluded);
+    let mut outcome = reduce_project(&kept, settings, context)?;
+    for &id in &settings.excluded_observations {
+        let Some(named) = find_observation(raw, id) else {
+            outcome.report.warnings.push(ReportMessage {
+                text: format!(
+                    "Observation {id} is excluded by the settings, but the file has no \
+                     observation {id}, so nothing was left out for it."
+                ),
+                source: SourceRecord::default(),
+            });
+            continue;
+        };
+        outcome.report.observations.push(excluded_row(&named));
+    }
+    Ok(outcome)
+}
+
+// The report's row of an observation the person left out: what it measured,
+// where it was read, and no reduced value - it was never reduced.
+fn excluded_row(named: &NamedObservation<'_>) -> ReportObservation {
+    let observation = named.observation;
+    let (from, to) = observation_ends(observation);
+    let measured = measured_values(observation);
+    ReportObservation {
+        station_id: named
+            .station
+            .map(|station| station.setup.id.clone())
+            .unwrap_or_default(),
+        kind: observation_kind_name(observation),
+        from: String::from(from),
+        to: String::from(to),
+        pointing: observation_pointing(observation)
+            .copied()
+            .unwrap_or_default(),
+        angular: measured.angular(),
+        // A GNSS kind's raw row holds no one value (record_loose), and its
+        // excluded row holds none either.
+        raw: if measured.values.len() == 1 {
+            measured.values[0]
+        } else {
+            0.0
+        },
+        reduced: None,
+        excluded: true,
+        source: observation_source(observation).clone(),
+        ..ReportObservation::default()
+    }
+}
+
+fn reduce_project(
     raw: &SurveyProject,
     settings: &ReductionSettings,
     context: &ReductionContext,

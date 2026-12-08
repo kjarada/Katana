@@ -35,7 +35,9 @@ use super::dialog_support::Followed;
 use super::dimension_style_manager::DimensionStyleManagerDialog;
 use super::label_edit_dialog::LabelEditDialog;
 use super::label_layout_report::LabelLayoutReportDialog;
-use super::leader_manager::{LeaderManagerContext, LeaderManagerDialog, LeaderViews, Tab};
+use super::leader_manager::{
+    LeaderManagerContext, LeaderManagerDialog, LeaderViewTurn, LeaderViews, Tab,
+};
 use super::text_edit_dialog::TextEditDialog;
 use crate::customisation::scope_filter_widget::scope_filter_views;
 use crate::drive::action::{Action, Menu, MenuItem, ToolBar, ToolBarItem};
@@ -43,6 +45,7 @@ use crate::drive::controls::{self, Choice};
 use crate::host::Host;
 use crate::shell::workbench::{DockSpec, Workbench};
 use crate::tools::tool_menus::with_mnemonic;
+use crate::viewport_widget::active_plan_turn_degrees;
 
 /// The Format menu, as the main window names it.
 pub const FORMAT_MENU: &str = "formatMenu";
@@ -452,10 +455,15 @@ impl AnnotationWorkbench {
     pub fn show_leaders(&mut self, host: &mut dyn Host, tab: i32) -> &mut LeaderManagerDialog {
         let view_set = host.views().map(|views| views.view_set());
         let dialog = self.leaders.shown(|| {
-            let views: Option<LeaderViews> = view_set.map(|set| -> LeaderViews {
+            let views: Option<LeaderViews> = view_set.clone().map(|set| -> LeaderViews {
                 Rc::new(move || scope_filter_views(&set.borrow()))
             });
-            LeaderManagerDialog::new(host.document(), LeaderManagerContext { views })
+            // The plan view the VIEW scope takes, read when a line is built: keeping notes apart
+            // measures them as that view draws them.
+            let view_turn: Option<LeaderViewTurn> = view_set.map(|set| -> LeaderViewTurn {
+                Rc::new(move || active_plan_turn_degrees(&set.borrow()))
+            });
+            LeaderManagerDialog::new(host.document(), LeaderManagerContext { views, view_turn })
         });
         let tab = tab.clamp(0, 3);
         dialog.show_tab(match tab {

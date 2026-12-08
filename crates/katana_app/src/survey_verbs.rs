@@ -12,6 +12,9 @@
 //! ```
 //!
 //! READ reads the file and says what the reader made of it, changing nothing.
+//! The job verbs - SURVEY JOBS, OBSERVATIONS, EXCLUDE, INCLUDE, READJUST and
+//! RESIDUALS - are survey_job_verbs', and SURVEY EXPORT survey_export_verb's;
+//! this function hands each its line.
 //! IMPORT does what the import wizard's Import does: the reduction, the points
 //! drawn on LAYER (survey/points), and the job kept on the drawing (Survey >
 //! Survey Jobs) - ONE undo step (cad's ImportSurveyJobCommand). The format is
@@ -112,6 +115,7 @@ use katana_core::text_encoding::{decode_text, to_string as encoding_name};
 use katana_core::{Error, ErrorCode, Result, Status};
 use katana_entity::EnumName;
 use katana_survey::data_model::source_file_name;
+use katana_survey::observation_ids::ObservationId;
 use katana_survey::reduction_settings::{
     control_from_file, parse_reduction_settings, serialise_reduction_settings,
 };
@@ -129,11 +133,13 @@ use katana_surveyio::{
 
 use crate::import_records::{path_from_text, path_text, record_number, record_text};
 use crate::survey_export_verb;
+use crate::survey_job_verbs;
 
 const USAGE: &str = "SURVEY READ <file> [FORMAT <id>] [LAYOUT <template> UNIT <unit>] | \
                      SURVEY IMPORT <file> [FORMAT <id>] [LAYER <path>] [SETTINGS <file>] \
                      [SET <key>=<value> ...] [CODES on|off] [LINEWORK on|off] \
-                     [LAYOUT <template> UNIT <unit>] | SURVEY EXPORT <file> ...";
+                     [LAYOUT <template> UNIT <unit>] | SURVEY EXPORT <file> ... | SURVEY JOBS | \
+                     SURVEY OBSERVATIONS|EXCLUDE|INCLUDE|READJUST|RESIDUALS <job> ...";
 
 // The words that begin an option, and so end SET's items: a key of the
 // settings text is never one of them.
@@ -501,6 +507,8 @@ fn setting_keys() -> &'static str {
                 },
                 ..ControlSelection::default()
             }],
+            // Written only when there is one, as a control line is.
+            excluded_observations: vec![ObservationId::new(1, 1)],
             ..ReductionSettings::default()
         };
         let text = serialise_reduction_settings(&sample);
@@ -694,6 +702,24 @@ fn settings_for(request: &SettingsRequest, project: &SurveyProject) -> Result<Re
     parse_reduction_settings(&text, None)
 }
 
+/// `start` with SET's `items` applied as SURVEY IMPORT applies them to its
+/// start - each item one line of the settings text, read and refused alike,
+/// a control item merged by id, the result read back whole: SURVEY
+/// READJUST's settings, from the job's own (survey_job_verbs).
+pub(crate) fn settings_with_items(
+    start: &ReductionSettings,
+    items: &[String],
+) -> Result<ReductionSettings> {
+    let mut request = SettingsRequest {
+        from_file: Some(start.clone()),
+        ..SettingsRequest::default()
+    };
+    for item in items {
+        read_set_item(item, &mut request)?;
+    }
+    settings_for(&request, &SurveyProject::default())
+}
+
 // Where the settings came from and every line of their text form that is not
 // the defaults' - in its order and its words, so a line reads back as a SET
 // item - then what the SETTINGS file held that this version skipped.
@@ -865,7 +891,7 @@ fn finish_records(asked: &SurveyImportFinish, report: Option<&SurveyFinishReport
 }
 
 // One adjustment's statistics as its report holds them.
-fn adjustment_record(adjustment: &AdjustmentReport) -> String {
+pub(crate) fn adjustment_record(adjustment: &AdjustmentReport) -> String {
     format!(
         "\nadjustment method={} observations={} unknowns={} redundancy={} variance_factor={} \
          global_test={} flagged={} rejected={}",
@@ -1123,10 +1149,16 @@ fn run_point_list(
 /// above does not take; the settings parser's, the detection's, the reader's
 /// or the import's own error otherwise, with the drawing unchanged.
 pub fn run_survey_line(document: &mut Document, line: &str) -> Result<String> {
+    let words = CommandInterpreter::tokenize(line)?;
     // SURVEY EXPORT writes the drawing's points and changes nothing; its
     // grammar is its own (survey_export_verb).
-    if survey_export_verb::is_survey_export_line(&CommandInterpreter::tokenize(line)?) {
+    if survey_export_verb::is_survey_export_line(&words) {
         return survey_export_verb::run_survey_export(document, line);
+    }
+    // A job's observations, residuals and re-adjustment: grammars of their
+    // own too (survey_job_verbs).
+    if let Some(reply) = survey_job_verbs::run_survey_job_line(document, &words) {
+        return reply;
     }
     let parsed = parse(line)?;
     if let Some(layout) = &parsed.layout {
@@ -1161,6 +1193,14 @@ pub fn run_survey_line(document: &mut Document, line: &str) -> Result<String> {
     };
 
     let settings = settings_for(&wanted, &read.project)?;
+    // An observation left out that the file does not have is a mistyped id:
+    // refused, naming it, before anything is drawn.
+    survey_job_verbs::check_excluded_ids(&read.project, &settings)?;
+    let excluded = survey_job_verbs::observation_records(
+        &read.project,
+        &settings.excluded_observations,
+        "excluded",
+    );
     // The drawing's points, for the control held from the drawing: the
     // wizard's context, from the one function both take it from.
     let mut context = reduction_context_for(document)?;
@@ -1233,6 +1273,9 @@ pub fn run_survey_line(document: &mut Document, line: &str) -> Result<String> {
         report.as_ref().map_or(0, |report| report.warnings.len())
     ));
     reply.push_str(&held);
+    // Each observation the settings leave out, where there are any: an
+    // import with none replies as it always did.
+    reply.push_str(&excluded);
     // What the adjustment made of the data, and then the reduction's own
     // warnings, as the read's are listed: an agent has no Survey Jobs dialog
     // to open the report in.
@@ -1291,5 +1334,18 @@ pub fn survey_help_text() -> &'static str {
         "          survey points (or those among what the scope takes) written to a\n",
         "          delimited point file: LAYOUT a layout template, by default\n",
         "          P,E,N,Z,C,D;delimiter=comma;header=1;quote=double, DECIMALS 3, metres\n",
+        "          SURVEY JOBS  every survey job of the drawing: its file, setups,\n",
+        "          observations, points and how many observations are left out\n",
+        "          SURVEY OBSERVATIONS <job> [SETUP <name>] [TARGET <point>]  each\n",
+        "          observation by its id, <setup>.<number> (2.7), with what it measured,\n",
+        "          its face, whether it is left out, what the reduction made of it\n",
+        "          SURVEY EXCLUDE <job> <id> ... [HANDEDITS keep|overwrite|refuse]  leave\n",
+        "          observations out and re-adjust the job, one undo step; SURVEY INCLUDE\n",
+        "          puts them back; points moved by hand are kept unless told otherwise\n",
+        "          SURVEY READJUST <job> [SET <key>=<value> ...] [HANDEDITS ...]  the job\n",
+        "          reduced and adjusted again with its settings so changed\n",
+        "          SURVEY RESIDUALS <job> [WORST <n>]  what the reduction makes of the\n",
+        "          observations: face-pair spreads and repeated shots for radiation,\n",
+        "          residuals and standardised residuals for a traverse or a network\n",
     )
 }

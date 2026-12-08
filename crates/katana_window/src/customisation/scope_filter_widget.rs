@@ -7,8 +7,8 @@
 //! Apply to   the selection | what a view shows (the views open in the workspace, with "only
 //!            what is on screen" for a plan view) | the checked layers (with or without their
 //!            sublayers) | the whole drawing
-//! Filter     types, layer and style patterns, colour, a property and its value, text, drawn
-//!            only - each optional
+//! Filter     types, layer and style patterns, colour, properties and their values (a row each,
+//!            every one of which must hold), text, drawn only - each optional
 //! ```
 //!
 //! It says what it holds in two forms, read from the same controls, so they agree wherever a line
@@ -32,7 +32,10 @@
 //! <prefix>Layers, <prefix>Sublayers            the layers to tick, with sublayers
 //! <prefix>Type<Point|Line|...>                 the type boxes
 //! <prefix>FilterLayer, <prefix>FilterStyle, <prefix>FilterColour, <prefix>FilterProperty,
-//! <prefix>FilterValue, <prefix>FilterText, <prefix>DrawnOnly
+//! <prefix>FilterValue, <prefix>FilterAddProperty, <prefix>FilterText, <prefix>DrawnOnly
+//! <prefix>FilterProperty<n>, <prefix>FilterValue<n>, <prefix>FilterRemoveProperty<n>
+//!                                              the property rows Add puts under the first, n
+//!                                              from 2 in the order they stand
 //! ```
 //!
 //! and the widget itself is <prefix>Scope. Global Modify passes "globalModify"; the utilities
@@ -40,6 +43,11 @@
 //! list otherwise (`name_view_list`): Zoom To, whose C++ named both its view chooser and this list
 //! zoomToView, a driver reaching only the chooser (a direct child of the dialog, which Qt's
 //! findChild visits first).
+//!
+//! SEVERAL PROPERTIES. The first property row keeps the names it always had, so a driver's fills
+//! of it still reach it; its Add puts another row under it, and each further row's Remove takes
+//! that row away. Every row with a key or a value is one more condition an entity must meet as
+//! well (ModifyFilter::properties), said as one PROP= word of its own, in the rows' order.
 //!
 //! An edit is reported (`ui` answers true) for every control a person or a driver changed, and for
 //! every setter called since the last frame - as the C++'s signals fire for both - but not for a
@@ -50,7 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use egui::Ui;
-use katana_cad::global_modify::{ModifyFilter, ModifyScope, ScopeKind};
+use katana_cad::global_modify::{ModifyFilter, ModifyScope, PropertyCondition, ScopeKind};
 use katana_cad::layer_overrides::LayerOverrides;
 use katana_cad::scope_verbs::{
     ScopeSource, ScopeWords, format_scope_words, parse_colour_or_by_layer,
@@ -64,7 +72,7 @@ use katana_entity::{EntityType, Model};
 use katana_geometry::Box2;
 
 use crate::drive::controls::{
-    Choice, LineOptions, check, choice, line_with, radio, withdrawn,
+    Choice, LineOptions, button_as, check, choice, line_with, radio, withdrawn,
 };
 use crate::drive::mailbox::{Act, lists_no, no_button};
 use crate::drive::registry::{ControlKind, ControlRecord, record, settle, take};
@@ -174,6 +182,10 @@ pub struct ScopeFilterWidget {
     filter_colour: String,
     filter_property: String,
     filter_value: String,
+    /// The property rows under the first, each its key and its value, added by the first row's
+    /// Add and taken away by their own Remove: each is one more condition an entity must meet as
+    /// well (ModifyFilter::properties).
+    more_properties: Vec<(String, String)>,
     filter_text: String,
     drawn_only: bool,
     /// A setter changed a control since the last frame: reported then, as its signal would be.
@@ -253,6 +265,75 @@ fn filter_row(
     })
 }
 
+/// What the Add after the first property row is read as (its record's text); it shows "Add".
+const ADD_PROPERTY: &str = "Add property";
+
+/// What the button after each further property row shows: the widest of the rows' buttons, whose
+/// room every row leaves so the rows' fields line up.
+const REMOVE_PROPERTY: &str = "Remove";
+
+/// The button at the end of a property row: its object name, the words it is read as, what it
+/// shows and its hover text.
+struct RowButton<'a> {
+    name: &'a str,
+    read_as: &'a str,
+    shown: &'a str,
+    tip: &'a str,
+}
+
+/// One property row on its labelled row: the key and the value sharing it, named `names`, and
+/// `end` after them when there is one, both fields then leaving REMOVE_PROPERTY's room. Whether a
+/// field was edited, and whether the button was pressed.
+fn property_row(
+    ui: &mut Ui,
+    label: &str,
+    names: (&str, &str),
+    fields: (&mut String, &mut String),
+    value_tip: &str,
+    end: Option<RowButton<'_>>,
+) -> (bool, bool) {
+    dialog::labelled(ui, label, |ui| {
+        let room = if end.is_some() {
+            dialog::beside_a_button(ui, REMOVE_PROPERTY)
+        } else {
+            ui.available_width()
+        };
+        let half = (room - ui.spacing().item_spacing.x) / 2.0;
+        let mut edited = line_with(
+            ui,
+            names.0,
+            fields.0,
+            LineOptions {
+                placeholder: "key",
+                width: Some(half),
+                ..LineOptions::default()
+            },
+        )
+        .changed();
+        if line_with(
+            ui,
+            names.1,
+            fields.1,
+            LineOptions {
+                placeholder: "value, e.g. TREE*",
+                width: Some(half),
+                ..LineOptions::default()
+            },
+        )
+        .on_hover_text(value_tip)
+        .changed()
+        {
+            edited = true;
+        }
+        let pressed = end.is_some_and(|end| {
+            button_as(ui, end.name, end.read_as, egui::Button::new(end.shown))
+                .on_hover_text(end.tip)
+                .clicked()
+        });
+        (edited, pressed)
+    })
+}
+
 impl ScopeFilterWidget {
     /// The controls named from `name_prefix`: the selection chosen, sublayers ticked, nothing else.
     pub fn new(name_prefix: &str) -> Self {
@@ -282,6 +363,7 @@ impl ScopeFilterWidget {
             filter_colour: String::new(),
             filter_property: String::new(),
             filter_value: String::new(),
+            more_properties: Vec::new(),
             filter_text: String::new(),
             drawn_only: false,
             pending: false,
@@ -320,7 +402,8 @@ impl ScopeFilterWidget {
     }
 
     /// The object names of the filter's controls, in the order they are drawn: what a tool
-    /// leaves out from.
+    /// leaves out from. The property rows a person adds come and go, and are not among them: they
+    /// are drawn only while the Add that makes them is (`<prefix>FilterAddProperty`).
     pub fn control_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .types
@@ -333,6 +416,7 @@ impl ScopeFilterWidget {
             "FilterColour",
             "FilterProperty",
             "FilterValue",
+            "FilterAddProperty",
             "FilterText",
             "DrawnOnly",
         ] {
@@ -634,13 +718,24 @@ impl ScopeFilterWidget {
             })?;
             filter.colour = Some(colour);
         }
-        let key = text_of(&self.filter_property);
-        if !key.is_empty() {
-            filter.property = Some(key);
-        }
-        let value = text_of(&self.filter_value);
-        if !value.is_empty() {
-            filter.property_value = Some(value);
+        // Each property row with a key or a value is a condition, every one of which must hold;
+        // a row with neither asks nothing.
+        let rows = std::iter::once((self.filter_property.as_str(), self.filter_value.as_str()))
+            .chain(
+                self.more_properties
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
+        for (key, value) in rows {
+            let key = text_of(key);
+            let value = text_of(value);
+            if key.is_empty() && value.is_empty() {
+                continue;
+            }
+            filter.properties.push(PropertyCondition {
+                key: (!key.is_empty()).then_some(key),
+                value: (!value.is_empty()).then_some(value),
+            });
         }
         let words = text_of(&self.filter_text);
         if !words.is_empty() {
@@ -1027,8 +1122,12 @@ impl ScopeFilterWidget {
             }
             let key = self.named("FilterProperty");
             let value = self.named("FilterValue");
+            let add = self.named("FilterAddProperty");
             let key_out = self.is_left_out("FilterProperty");
             let value_out = self.is_left_out("FilterValue");
+            // Further rows are a key and a value each: a tool that leaves out either leaves them
+            // out too.
+            let add_out = key_out || value_out || self.is_left_out("FilterAddProperty");
             let value_tip = format!("The value as the properties panel prints it{wild}");
             if key_out || value_out {
                 // One of the two alone is a row of its own, and neither is no row.
@@ -1055,39 +1154,65 @@ impl ScopeFilterWidget {
                     changed = true;
                 }
             } else {
-                dialog::labelled(ui, "Property", |ui| {
-                    // The key and the value share the row.
-                    let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                    if line_with(
-                        ui,
-                        &key,
-                        &mut self.filter_property,
-                        LineOptions {
-                            placeholder: "key",
-                            width: Some(half),
-                            ..LineOptions::default()
-                        },
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                    if line_with(
-                        ui,
-                        &value,
-                        &mut self.filter_value,
-                        LineOptions {
-                            placeholder: "value, e.g. TREE*",
-                            width: Some(half),
-                            ..LineOptions::default()
-                        },
-                    )
-                    .on_hover_text(value_tip.as_str())
-                    .changed()
-                    {
-                        changed = true;
-                    }
+                let end = (!add_out).then_some(RowButton {
+                    name: add.as_str(),
+                    read_as: ADD_PROPERTY,
+                    shown: "Add",
+                    tip: "Another property, which an entity must have as well",
                 });
+                let (edited, pressed) = property_row(
+                    ui,
+                    "Property",
+                    (key.as_str(), value.as_str()),
+                    (&mut self.filter_property, &mut self.filter_value),
+                    &value_tip,
+                    end,
+                );
+                if edited {
+                    changed = true;
+                }
+                if pressed {
+                    self.more_properties.push((String::new(), String::new()));
+                    changed = true;
+                }
+            }
+            if add_out {
+                withdrawn(ui, &add, |ui| {
+                    button_as(ui, &add, ADD_PROPERTY, egui::Button::new("Add"));
+                });
+            } else {
+                // The rows added under the first, numbered from 2 in the order they stand: a
+                // row taken away gives its number to the one under it.
+                let mut removed = None;
+                for (at, (row_key, row_value)) in self.more_properties.iter_mut().enumerate() {
+                    let row = at + 2;
+                    let key_name = format!("{prefix}FilterProperty{row}");
+                    let value_name = format!("{prefix}FilterValue{row}");
+                    let remove_name = format!("{prefix}FilterRemoveProperty{row}");
+                    let (edited, pressed) = property_row(
+                        ui,
+                        "And",
+                        (key_name.as_str(), value_name.as_str()),
+                        (row_key, row_value),
+                        &value_tip,
+                        Some(RowButton {
+                            name: remove_name.as_str(),
+                            read_as: "Remove property",
+                            shown: REMOVE_PROPERTY,
+                            tip: "Take this property out of the filter",
+                        }),
+                    );
+                    if edited {
+                        changed = true;
+                    }
+                    if pressed {
+                        removed = Some(at);
+                    }
+                }
+                if let Some(at) = removed {
+                    self.more_properties.remove(at);
+                    changed = true;
+                }
             }
             let name = self.named("FilterText");
             let out = self.is_left_out("FilterText");

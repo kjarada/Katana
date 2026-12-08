@@ -1502,6 +1502,38 @@ fn state_of<'a>(model: &'a Model, placed: &SurveyJobPoint) -> PlacedNow<'a> {
     now
 }
 
+/// A job's points the person has changed since the job last placed them, by
+/// point id in the job's order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandEdits {
+    /// Moved or re-levelled.
+    pub edited: Vec<String>,
+    pub deleted: Vec<String>,
+}
+
+impl HandEdits {
+    pub fn is_empty(&self) -> bool {
+        self.edited.is_empty() && self.deleted.is_empty()
+    }
+}
+
+/// The points of `job` changed by hand on `model`: what a re-adjustment's
+/// HandEditPolicy decides about, found by the comparison the command makes
+/// (exact, since the job wrote those very doubles), so a caller that asks
+/// before re-adjusting - SURVEY EXCLUDE's HANDEDITS refuse - is told what the
+/// command would find.
+pub fn hand_edits_of(model: &Model, job: &SurveyJob) -> HandEdits {
+    let mut edits = HandEdits::default();
+    for placed in &job.placed_points {
+        match state_of(model, placed).state {
+            PlacedState::AsPlaced => {}
+            PlacedState::EditedByHand => edits.edited.push(placed.point_id.clone()),
+            PlacedState::DeletedByHand => edits.deleted.push(placed.point_id.clone()),
+        }
+    }
+    edits
+}
+
 // The sentence's tail saying what the new run made of a point, for the report.
 fn new_run_puts(point: Option<&SurveyPoint>) -> String {
     let Some(point) = point else {

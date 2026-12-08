@@ -976,6 +976,7 @@ mod road_object_manager {
                 "roadObjectManagerFilterColour",
                 "roadObjectManagerFilterProperty",
                 "roadObjectManagerFilterValue",
+                "roadObjectManagerFilterAddProperty",
                 "roadObjectManagerDrawnOnly",
             ]
         );
@@ -1041,6 +1042,38 @@ mod road_object_manager {
             status.starts_with("0 chosen - scope=drawing where=\"PROP=kind:culvert\" matched=0"),
             "{status}"
         );
+    }
+
+    #[test]
+    fn a_second_property_row_is_a_second_prop_word_and_both_must_hold() {
+        // The three objects: barrier-1 and light-3 run from a station to another (to=), sign-2
+        // stands at one; the kinds with a "g" are the sign and the light. Carrying to= and of a
+        // kind with a "g" is the light alone.
+        let mut d = scoped_manager();
+        d.fill("roadObjectManagerFilterProperty", "to");
+        d.press("roadObjectManagerFilterAddProperty");
+        d.fill("roadObjectManagerFilterProperty2", "kind");
+        d.fill("roadObjectManagerFilterValue2", "*g*");
+        d.press("roadObjectSelectMatching");
+        assert_eq!(
+            d.last(),
+            "ROADOBJECT LIST DRAWING WHERE PROP=to PROP=kind:*g*"
+        );
+        assert_eq!(d.dialog.selected_ids(), ["light-3"]);
+        let status = d.text("roadObjectManagerStatus");
+        assert!(
+            status.starts_with(
+                "1 chosen - scope=drawing where=\"PROP=to PROP=kind:*g*\" matched=1"
+            ),
+            "{status}"
+        );
+
+        // Its Remove takes the row away, and the line is the first row's alone: the barrier and
+        // the light.
+        d.press("roadObjectManagerFilterRemoveProperty2");
+        d.press("roadObjectSelectMatching");
+        assert_eq!(d.last(), "ROADOBJECT LIST DRAWING WHERE PROP=to");
+        assert_eq!(d.dialog.selected_ids().len(), 2);
     }
 
     #[test]

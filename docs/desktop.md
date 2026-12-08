@@ -6457,7 +6457,15 @@ nothing of its own. Non-modal, one instance kept by the Format workbench
   dialog itself never sees the workspace, which is what lets a window test
   give it views of its own.
 - **Only those that match**: types, layer and style patterns, colour,
-  property and value, text, drawn only.
+  properties and their values, text, drawn only. The property row's **Add**
+  (`<prefix>FilterAddProperty`) puts another key and value under it
+  (`<prefix>FilterProperty2`, `<prefix>FilterValue2`, ..., each with its own
+  **Remove**, `<prefix>FilterRemoveProperty2`), and every row with a key or a
+  value is one more condition an entity must meet as well, written as one
+  `PROP=` word a row: `DRAWING WHERE PROP=string:15 PROP=code:EU` takes the
+  points of string 15 coded EU (`docs/cad.md`, "Scope and filter"). The first
+  row keeps its names, so the fills that reached it still do; rows are
+  numbered as they stand, so taking row 2 away makes row 3 the new row 2.
 - These two groups are `ScopeFilterWidget`
   (`crates/katana_window/src/customisation/scope_filter_widget.rs`), the ONE set of
   scope and filter controls every dialog on drawing data shows (`docs/cad.md`,

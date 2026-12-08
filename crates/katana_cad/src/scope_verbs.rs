@@ -26,7 +26,9 @@
 //! The WHERE keys are MODIFY's: TYPE=point,line LAYER=pat[,pat] STYLE=pat|ByLayer
 //! COLOUR=#RRGGBB|ByLayer PROP=key[:pat] TEXT=pat DRAWN, with '*' and '?'
 //! wildcards (matches_pattern). PROP=:pat is a value any property may hold, as
-//! Global Modify's controls say it with the property left empty.
+//! Global Modify's controls say it with the property left empty. PROP= may be
+//! given again, each one more condition an entity must meet as well
+//! (`WHERE PROP=string:15 PROP=code:EU`); the other keys are given once.
 //!
 //! A view id is the window's ViewId, which is not the number in a view's
 //! title ("Plan 2" is numbered among the plan views, the id among all views):
@@ -80,7 +82,7 @@ use katana_geometry::{Box2, Point2};
 use katana_math::cpp;
 
 use crate::document::Document;
-use crate::global_modify::{ModifyFilter, ModifyScope, ScopeKind, match_entities};
+use crate::global_modify::{ModifyFilter, ModifyScope, PropertyCondition, ScopeKind, match_entities};
 use crate::layer_overrides::LayerOverrides;
 use crate::view_set::{ViewId, ViewSet};
 use crate::view_transform::ViewTransform;
@@ -166,21 +168,21 @@ pub fn parse_where_condition(word: &str, filter: &mut ModifyFilter) -> Status {
     };
     let key = uppered(&word[..equals]);
     let value = &word[equals + 1..];
-    // A filter holds one of each but TYPE (a set) and DRAWN: a second would
-    // replace the first unseen, and so take more than was asked for.
+    // A filter holds one of each but TYPE (a set), PROP (a list, every one of
+    // which must hold) and DRAWN: a second would replace the first unseen, and
+    // so take more than was asked for.
     let given = match key.as_slice() {
         b"LAYER" => !filter.layers.is_empty(),
         b"STYLE" => filter.style.is_some(),
         b"COLOUR" | b"COLOR" => filter.colour.is_some(),
-        b"PROP" => filter.property.is_some() || filter.property_value.is_some(),
         b"TEXT" => filter.text.is_some(),
         _ => false,
     };
     if given {
         return Err(make_error(
             ErrorCode::ParseFailure,
-            "a WHERE takes one of each condition but TYPE: one LAYER= (a list), STYLE=, \
-             COLOUR=, PROP= and TEXT=",
+            "a WHERE takes one of each condition but TYPE, PROP and DRAWN: one LAYER= (a list), \
+             STYLE=, COLOUR= and TEXT=",
             word,
         ));
     }
@@ -196,16 +198,14 @@ pub fn parse_where_condition(word: &str, filter: &mut ModifyFilter) -> Status {
         b"PROP" => {
             // PROP=key, PROP=key:pat, and PROP=:pat - a value any property of
             // the entity may hold, as Global Modify's "Property" left empty with
-            // a value takes it. The key ends at the first ':'.
+            // a value takes it. The key ends at the first ':'. Each PROP= is
+            // one more condition the entity must meet as well.
             let colon = value.find(':');
-            if colon == Some(0) {
-                filter.property = None;
-            } else {
-                filter.property = Some(String::from(&value[..colon.unwrap_or(value.len())]));
-            }
-            if let Some(colon) = colon {
-                filter.property_value = Some(String::from(&value[colon + 1..]));
-            }
+            let end = colon.unwrap_or(value.len());
+            filter.properties.push(PropertyCondition {
+                key: (colon != Some(0)).then(|| String::from(&value[..end])),
+                value: colon.map(|colon| String::from(&value[colon + 1..])),
+            });
         }
         b"TEXT" => filter.text = Some(String::from(value)),
         _ => {
@@ -245,6 +245,40 @@ fn all_digits(word: &str) -> bool {
     !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+// One property condition as the PROP= word that reads back as it; None for a
+// condition that asks nothing (no key and no value), which no word says.
+fn property_word(condition: &PropertyCondition) -> Result<Option<String>> {
+    if let Some(key) = &condition.key
+        && key.contains(':')
+    {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "a property whose name has a ':' in it cannot be written as PROP=, which ends the \
+             name at the first ':'",
+            key.as_str(),
+        ));
+    }
+    if condition.key.as_ref().is_some_and(String::is_empty) && condition.value.is_some() {
+        return Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "a value of a property with no name cannot be written: PROP=:pat is a value of any \
+             property",
+        ));
+    }
+    if condition.key.is_none() && condition.value.is_none() {
+        return Ok(None);
+    }
+    // No key with a value is a value of any property: PROP=:pat.
+    Ok(Some(format!(
+        "PROP={}{}",
+        condition.key.as_deref().unwrap_or_default(),
+        match &condition.value {
+            Some(value) => format!(":{value}"),
+            None => String::new(),
+        }
+    )))
+}
+
 // The filter as the words WHERE takes, unquoted.
 fn condition_words(filter: &ModifyFilter) -> Result<Vec<String>> {
     let mut words = Vec::new();
@@ -280,38 +314,10 @@ fn condition_words(filter: &ModifyFilter) -> Result<Vec<String>> {
             }
         ));
     }
-    if let Some(property) = &filter.property
-        && property.contains(':')
-    {
-        return Err(make_error(
-            ErrorCode::InvalidArgument,
-            "a property whose name has a ':' in it cannot be written as PROP=, which ends the \
-             name at the first ':'",
-            property.as_str(),
-        ));
-    }
-    if filter
-        .property
-        .as_ref()
-        .is_some_and(|property| property.is_empty())
-        && filter.property_value.is_some()
-    {
-        return Err(Error::new(
-            ErrorCode::InvalidArgument,
-            "a value of a property with no name cannot be written: PROP=:pat is a value of any \
-             property",
-        ));
-    }
-    if filter.property.is_some() || filter.property_value.is_some() {
-        // No property with a value is a value of any: PROP=:pat.
-        words.push(format!(
-            "PROP={}{}",
-            filter.property.as_deref().unwrap_or_default(),
-            match &filter.property_value {
-                Some(value) => format!(":{value}"),
-                None => String::new(),
-            }
-        ));
+    for condition in &filter.properties {
+        if let Some(word) = property_word(condition)? {
+            words.push(word);
+        }
     }
     if let Some(text) = &filter.text {
         words.push(format!("TEXT={text}"));

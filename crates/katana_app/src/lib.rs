@@ -16,6 +16,8 @@ pub mod dgn_verbs;
 pub mod ifc_verbs; // F1
 pub mod session; // S1 (its update part: session/update_part.rs)
 pub mod survey_export_verb; // SURVEY EXPORT (2026-11-19)
+// SURVEY JOBS, OBSERVATIONS, EXCLUDE, INCLUDE, READJUST, RESIDUALS (2026-12-08)
+pub mod survey_job_verbs;
 pub mod survey_verbs; // F1
 pub mod update_transport; // S1
 pub mod update_verbs; // S1
@@ -26,6 +28,8 @@ pub mod mcp {
     // C
     mod customisation;
     pub mod server;
+    // katana_survey_job: a survey job's observations and residuals (2026-12-08).
+    mod survey_job;
     pub mod tools;
 
     // C

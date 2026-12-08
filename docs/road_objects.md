@@ -413,7 +413,9 @@ that, `unmade=4`. `LAYERS` and `DRAWING` do not ask for an extent and take it.
   any case, the value a pattern, a number as a reply prints it
   (`PROP=offset:-4`). So the kind of an object is `PROP=kind:barrier`, a barrier
   of one type `PROP=type:thriebeam` (a W-beam, `PROP=type:wbeam`, though no one
-  typed it), and `PROP=:thriebeam` a value any key holds. *Rejected: a `KIND=`
+  typed it), and `PROP=:thriebeam` a value any key holds. Several `PROP=` are
+  all to hold, as for entities: `PROP=kind:barrier PROP=type:thriebeam` is the
+  thrie-beam barriers. *Rejected: a `KIND=`
   word of the shared grammar*, which would mean nothing to every other verb;
   the property already says it.
 - `COLOUR=#RRGGBB` is the colour the object is drawn in; `COLOUR=ByLayer` an
@@ -561,6 +563,8 @@ objects it took (the status says `1 chosen - scope=drawing where=... matched=1`)
 **Quantities** runs `ROADOBJECT QUANTITIES <scope>` and shows the answer in the
 details, **Delete Matching** runs `ROADOBJECT DELETE <scope>` - one undo step. The
 controls that are about entities (types, style, text) are left out, with the reason under the filter;
+the property rows stay, and each row added is one more `PROP=` the objects must meet
+(`road_object_manager::a_second_property_row_is_a_second_prop_word_and_both_must_hold`).
 "Selected entities" has a tip saying what the selection means here. Controls that
 do not read - no layer ticked, a colour that is not one - are refused in the
 status, with the control's own reason, and nothing is run. Zoom To frames the

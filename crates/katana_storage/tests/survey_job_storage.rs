@@ -17,7 +17,7 @@ use katana_storage::{
 };
 use katana_survey::{
     AdjustmentMethod, AtmosphericCorrection, ControlOrigin, ControlPoint, ControlSelection,
-    NetworkDimension, ReductionSettings,
+    NetworkDimension, ObservationId, ReductionSettings,
 };
 use support::{Scratch, fixtures, repository};
 
@@ -56,6 +56,9 @@ fn full_job(id: &str) -> SurveyJob {
         point: ControlPoint::fixed_horizontal("CP;1"),
         origin: ControlOrigin::Drawing,
     });
+    // An observation the person left out: the one setting written only when
+    // there is one, kept with the job like every other.
+    settings.excluded_observations = vec![ObservationId::new(2, 7), ObservationId::new(0, 1)];
     SurveyJob {
         id: String::from(id),
         name: String::from("Blue beach day 2"),

@@ -24,7 +24,7 @@
 
 use katana_cad::road::road_object_scope::{check_filter_fits, filter_properties, plan_extent};
 use katana_cad::road::road_objects::{colour_of, placement_context, road_objects_from_json};
-use katana_cad::{LayerOverrides, ModifyFilter, ScopeView};
+use katana_cad::{LayerOverrides, ModifyFilter, PropertyCondition, ScopeView};
 use katana_core::ErrorCode;
 use katana_entity::entity::property_to_string;
 use katana_entity::{EntityType, PropertyMap};
@@ -727,7 +727,10 @@ mod road_object_scope {
         assert!(check_filter_fits(&ModifyFilter::default()).is_ok());
         let mut filter = ModifyFilter {
             layers: vec![String::from("road/*")],
-            property: Some(String::from("kind")),
+            properties: vec![PropertyCondition {
+                key: Some(String::from("kind")),
+                value: None,
+            }],
             drawn_only: true,
             ..ModifyFilter::default()
         };

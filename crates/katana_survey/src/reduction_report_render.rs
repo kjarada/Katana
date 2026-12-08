@@ -329,6 +329,16 @@ fn settings_table(s: &ReductionSettings) -> Table {
             yes_no(s.auto_reject_outliers)
         ),
     );
+    // Only when there are some: a report of settings without exclusions reads
+    // as it always did.
+    if !s.excluded_observations.is_empty() {
+        let ids: Vec<String> = s
+            .excluded_observations
+            .iter()
+            .map(|id| format!("{id}"))
+            .collect();
+        table.pair("Excluded by the person", ids.join(", "));
+    }
     table
 }
 
@@ -415,7 +425,9 @@ fn observation_table(report: &ReductionReport) -> Table {
                 });
             }
         }
-        let reduced = if observation.rejected {
+        let reduced = if observation.excluded {
+            String::from("EXCLUDED by the person")
+        } else if observation.rejected {
             format!("REJECTED: {}", observation.rejection_reason)
         } else if let Some(reduced) = observation.reduced {
             value_text(reduced, observation.angular)

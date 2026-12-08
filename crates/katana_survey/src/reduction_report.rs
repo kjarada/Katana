@@ -142,6 +142,10 @@ pub struct ReportObservation {
     pub rejected: bool,
     /// "outside the face tolerance", "flagged by Baarda, w = 4.1"
     pub rejection_reason: String,
+    /// Left out by the person (ReductionSettings::excluded_observations): never
+    /// reduced, so `reduced` is absent. Not `rejected`, which is what the
+    /// reduction itself threw away: report_summary counts the two apart.
+    pub excluded: bool,
     pub source: SourceRecord,
 }
 

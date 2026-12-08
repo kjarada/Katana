@@ -1931,6 +1931,7 @@ have lists them as the build has them):
 | `curvature_refraction`, `faces.tolerance.exclude`, `slope_to_horizontal`, `combined_factor.use`, `apriori.use_file_covariances`, `outliers.auto_reject` | `true`, `false` |
 | `iterations.max` | a whole number |
 | `control` | as above; an id holding `;`, `=` or `%` is percent-encoded |
+| `observations.exclude` | the observations the person leaves out, by id, a comma between: `1.7,2.3`; empty for none ("Leaving out an observation", below) |
 
 **Holding a point of the drawing.** The point is one of the drawing's survey
 points - a point entity with the import's point-number property - found as
@@ -3035,6 +3036,272 @@ Not done:
   all survived the third review's mutants through every survey test and the
   CLI patterns. Their behaviour was checked by hand and by the review's
   probes, not pinned.
+
+## Leaving out an observation: the survey job verbs
+
+The owner's own field file imports with "Setup GB14, KJ01: face pair outside
+tolerance (horizontal 33.9"); the pair was used." Until 2026-12-08 nothing on
+the command line or for an agent could list a job's observations, leave the
+bad one out and reduce again, or read what the reduction made of them; the
+window could change a job's settings, but no setting named one observation.
+Now every observation of a job has an id, the job's settings hold the ones
+the person leaves out, and six verbs read and change them - the same in
+`katana_cli`, `katana_mcp` and the window's command line, and behind the
+Survey Jobs dialog's two new views.
+
+**The id.** `<setup>.<number>`: the setup's place among the file's setups,
+counted from 1, and the observation's place among that setup's observations,
+counted from 1, both in the order the reader hands them over, which is the
+file's; an observation of no setup (a level run, a GNSS vector) is
+`0.<number>`, numbered among those
+(`katana_survey::observation_ids::ObservationId`,
+`crates/katana_survey/src/observation_ids.rs`). The same file read by the
+same reader gives every observation the same id, so an id stored with a job
+names the same reading at every re-adjustment. A shot record of the opcode
+field file gives three observations, its direction, zenith and distance, in
+that order: in `tests/surveyio/data/fld/exclusion.fld`, 1.7 is the face-right
+direction to 101.
+
+Rejected: an id made of the setup's name and the target ("GB14/KJ01/3"). A
+reader names a point's second occupation "GB14 (2)", with a blank and
+brackets a line must quote and a settings line escape, and a target shot on
+both faces several times needs a place number anyway. Two whole numbers are
+one word everywhere, and `SURVEY OBSERVATIONS` lists each with its setup,
+target, kind and face, so nobody works one out. Rejected too: an id per
+pointing (a face as one id). The person's complaint is usually one value - the
+circle reading of one face - and the zenith and distance of that face are
+good; a pointing's three ids are given together where all three are bad.
+
+**The setting.** `observations.exclude=1.7,2.3`, one line of the settings'
+text form, so it is kept with the job, saved with the project and honoured by
+every re-adjustment, the dialog's Apply included (the options widget gives
+back what it does not show:
+`reduction_options::a_jobs_settings_come_back_from_the_fields_exactly_as_they_went`).
+It is written only when there is one, as a `control` line is: settings with
+none are the text they always were, byte for byte. An id twice, an id with no
+observation number or a piece that is no id is refused
+(`reduction_settings::an_exclusion_that_is_no_id_or_names_one_twice_is_refused`).
+`SURVEY IMPORT ... SET observations.exclude=1.7` leaves it out from the
+start, and `SET observations.exclude=` clears them.
+
+The settings' version was NOT bumped. An older Katana refuses text of a newer
+version outright, and it reads every job's settings when it opens a project,
+so a bump would lock the whole project out of it; a key it does not know it
+skips, with its parser's warning, and re-adjusts that job with the
+observation back in. That is a person working in an older build on a project
+a newer one changed, and losing an exclusion there is the smaller harm.
+
+**What the reduction does with it.** `katana_survey::reduction::reduce_and_adjust`
+takes the left-out observations out of the project before anything else sees
+it (`katana_survey::observation_ids::without_observations`), so no phase - the
+face pairing, the orientation, a resection, an adjustment - can reach one;
+every setup stays in its place, even one left with nothing, so the ids of
+the rest do not move. Each is then listed at the end of the report's
+observations, marked excluded (`ReportObservation::excluded`), with its raw
+value and record and no reduced value: "EXCLUDED by the person" in the
+report's table, and the settings table lists the ids. That is apart from
+what the reduction rejected itself: `rejected_observations` does not count
+them and `katana_survey::report_summary::excluded_observations` does, so
+`SURVEY IMPORT`'s `rejected=` still says only what was wrong with the data.
+
+A face pair with one face's reading left out is reduced as if the file had
+only that reading: the other face's direction gives the direction alone, and
+the pair's zenith and distance still mean both faces - the person said that
+one value was bad, not the other two. The pair then has no horizontal spread
+to check. All three of a face left out leaves the other face as a single
+pointing, with no pair at all. Worked by hand on the hand-built project of
+`observation_exclusion::a_bad_face_right_reading_left_out_leaves_the_face_left_one_to_place_the_point`
+(the same geometry as `exclusion.fld`): with the pair the mean direction
+90.005 deg puts 101 at E 1049.9999998096, N 4999.9956366769 and the pair is
+36" apart, outside the default 10"; with face right's reading out it is at
+E 1050, N 5000 and nothing is outside tolerance. An id the file does not have
+leaves nothing out and the reduction's warning says so
+(`observation_exclusion::an_id_the_file_does_not_have_leaves_nothing_out_and_is_warned_of`);
+the verbs refuse one before they get there.
+
+**The verbs** (`crates/katana_app/src/survey_job_verbs.rs`, reached through
+`SURVEY` as `READ`, `IMPORT` and `EXPORT` are; no name clashed with theirs):
+
+```
+SURVEY JOBS
+SURVEY OBSERVATIONS <job> [SETUP <name>] [TARGET <point>]
+SURVEY EXCLUDE <job> <id> ... [HANDEDITS keep|overwrite|refuse]
+SURVEY INCLUDE <job> <id> ... [HANDEDITS keep|overwrite|refuse]
+SURVEY READJUST <job> [SET <key>=<value> ...] [HANDEDITS keep|overwrite|refuse]
+SURVEY RESIDUALS <job> [WORST <n>]
+```
+
+`JOBS`, `OBSERVATIONS` and `RESIDUALS` change nothing: they read the job's
+stored bytes again (`katana_app::survey_job_verbs::read_stored_job`, the one
+reading of them, which the dialog's reader is too) and reduce them with the
+job's settings against the drawing as it is now, as the dialog's Preview
+does - so what they say is what the job's settings give, not a copy of a
+report kept from before. The replies, a record a line:
+
+```
+jobs count=1
+job id=job-1 file=exclusion.fld format=opcode-field-file setups=1 observations=9 points=3 excluded=0 method=radiation layer=survey/points
+
+observations job=job-1 file=exclusion.fld setups=1 observations=9 excluded=0 listed=6 method=radiation
+observation id=1.7 setup=CP1 at=CP1 target=101 kind="horizontal direction" value=4.71256... unit=rad face=right pointing=3 record=12 excluded=no state=used face_spread=0.000174...
+```
+
+`value` is what was measured, radians or metres as `unit` says (a GNSS
+kind's three components, a comma between); `state` is `used`, `rejected`
+(with `reason`), `excluded` or `not-reduced`; `face_spread` is the spread of
+the observation's face pair in its own quantity (horizontal or zenith in
+radians, distance in metres), where it is one face of a pair; `residual`,
+`sigma`, `standardised` and `residual_state` follow where an adjustment or a
+resection gives it a residual. `SETUP` takes one setup's (a setup the job
+does not have is refused, naming its setups); `TARGET` those taken to a
+point (a point nothing is taken to lists none, which is no error).
+
+`EXCLUDE` and `INCLUDE` change the job's `observations.exclude` and
+re-adjust it with them through `katana_cad::survey_job::ReadjustSurveyJobCommand`
+- the command the dialog's Apply runs - ONE undo step. `READJUST` re-adjusts
+with `SURVEY IMPORT`'s `SET` items applied to the job's own settings (a
+control item merged by id, any other key replaced), or as they are. The
+reply:
+
+```
+readjusted job=job-1 excluded=1 moved=1 created=0 removed=0 edited_by_hand=0 deleted_by_hand=0 not_drawn=0 hand_edits=keep
+excluded id=1.7 setup=CP1 target=101 kind="horizontal direction" face=right record=12
+point id=101 change=moved
+reduction method=radiation adjustments=0 rejected=0
+reduction_warning text="..."
+```
+
+(`included` records for `INCLUDE`; `setting key=... value=...` for each line
+of the settings `READJUST` changed, a key cleared with no value; at most 100
+`point` records, then `points_more=`; the reduction's warnings as `SURVEY
+IMPORT` lists them.) Ids already as asked change nothing and run nothing:
+`unchanged job=job-1 excluded=1 ids=1.7 reason=already-excluded` - no
+re-adjustment, so no undo step of nothing. `SURVEY IMPORT`'s reply gains the
+same `excluded` records, after its `held` ones, when its settings leave any
+out.
+
+`HANDEDITS` says what happens to the job's points the person has moved,
+re-levelled or deleted since the job placed them: `keep` (the default, the
+dialog's and the command's) leaves them as they stand and the reply counts
+them; `overwrite` puts them where the new run computes them, drawing a
+deleted one again; `refuse` changes nothing at all when there is any, naming
+them (`katana_cad::survey_job::hand_edits_of`, the comparison the command
+makes) - for an agent that must not re-adjust over a person's work unasked.
+Keep is the default rather than refuse because it destroys nothing and the
+reply says what it kept; a default that refused would make every exclusion on
+a job with one hand edit a second line.
+
+`RESIDUALS` says which kind of measure the job has: `kind=radiation` adjusts
+nothing, so its face pairs (each with its spreads and `ratio`, the worst
+spread over its tolerance) and its misclosures - a point shot again from
+another setup ("101 from setup S2"), a second GNSS position, a traverse's
+closure - are the measure; `kind=traverse` and `kind=network` add each
+adjustment's record (as `SURVEY IMPORT` gives it) and its residuals - and a
+resection's - with their standardised residuals, and the points it gave a
+precision. Each list worst first; `WORST n` keeps the n worst of each, the
+counts staying whole:
+
+```
+residuals job=job-1 kind=radiation method=radiation face_pairs=1 outside_tolerance=1 misclosures=0 residuals=0 flagged=0 points=0 worst=all
+face_pair setup=CP1 target=101 left=2 right=3 horizontal=0.000174... zenith=0 distance=0 within=no
+misclosure name="101 from setup S2" northing=... easting=... linear=... height=... angular=none within=none
+residual of="network least squares (horizontal)" observation="angle at S1: B -> P" record=5 residual=... unit=rad sigma=... redundancy=... standardised=... state=used
+point id=P method="network least squares" sigma_northing=... sigma_easting=... sigma_height=none
+```
+
+Refused, each with the drawing as it was
+(`survey_job_verbs::every_refusal_says_why_and_leaves_the_job_as_it_was`): a
+verb with no job, a job, a setup or an observation the drawing does not have
+(NotFound, naming what it has), an id that is no id or is named twice, an
+option twice or unknown, `HANDEDITS` with no word or another, `SET` with no
+item or a key the settings do not have, an exclusion the file does not have
+(on `READJUST` and on `SURVEY IMPORT` alike), `WORST` that is not a whole
+number of 1 or more, and `HANDEDITS refuse` over points changed by hand
+(InvalidState).
+
+**One code path.** The dialog's Apply of an adjustment runs the command
+itself with the reduction its Preview made on a thread of its own ("The
+wizard does not hand the line over", above); the verbs run the same command
+at once, on the caller's thread, with the job's bytes read once and the
+reduction cad's `reduce_for_drawing`. Nothing about the result differs but
+when it is computed. The Observations view's Apply hands its line to the
+executor like every dialog, and so runs on the interface thread too.
+
+**The window.** Survey > Survey Jobs has two more buttons beside View Report
+and Edit Adjustment (`crates/katana_window/src/survey/survey_jobs_dialog.rs`):
+
+- *Observations* (`showObservations`) lists the job's observations as `SURVEY
+  OBSERVATIONS` does (`katana_app::survey_job_verbs::job_observations`, the
+  one listing): the table `observations` (column 0 the id), an Exclude check
+  in each row and `excludeObservation` for the row chosen, the setup filter
+  `observationSetup`, the hand-edit choice `observationHandEdits` and
+  `applyExclusions`. Apply builds ONE line from the ticks: `SURVEY EXCLUDE`
+  with the ids newly ticked, `SURVEY INCLUDE` with those newly cleared, or -
+  both at once - `SURVEY READJUST <job> SET observations.exclude=<all of
+  them>`, so one Apply is one undo step; each ends with the `HANDEDITS` word
+  chosen. The view is read again from the job afterwards. The first 2 000
+  rows are shown, as a report's are; a setup chosen shows its own.
+- *Residuals* (`showResiduals`) lists `SURVEY RESIDUALS`'s rows
+  (`katana_app::survey_job_verbs::job_residuals`) in the table `residuals`,
+  under `residualsKind`, which says what kind of measure the job has.
+
+**For an agent.** The lines reach `katana_mcp` through
+`katana_run_commands`, whose description names them, and
+`katana_survey_job` gives the same facts as JSON (`docs/mcp.md`, "Survey
+jobs").
+
+**The owner's file** (the field file of 2026-08-26, kept untracked on the
+owner's machine; no test reads it): its warning names setup GB14 and target
+KJ01; `SURVEY OBSERVATIONS <job> SETUP GB14 TARGET KJ01` lists the shots' ids
+with their faces and spreads, and the face-right reading of the bad pair is
+the one to `SURVEY EXCLUDE`. Not yet run on it: this change was written
+without a build.
+
+Tests: `observation_exclusion::each_observation_is_named_by_its_setup_and_its_place_in_the_file`,
+`observation_exclusion::an_id_reads_back_from_its_text_and_nothing_else_reads_as_one`,
+`observation_exclusion::leaving_out_an_observation_keeps_every_setup_in_its_place`,
+`observation_exclusion::a_whole_face_left_out_leaves_the_other_face_as_a_single_pointing`,
+`observation_exclusion::a_left_out_observation_is_listed_as_the_persons_and_not_as_rejected`
+and the two above; `reduction_settings::excluded_observations_are_one_line_written_only_when_there_are_some`;
+the `survey_job_verbs` cases in `crates/katana_app/tests/file_verbs/survey_jobs.rs`
+on `exclusion.fld`, worked by hand at their head (the listing, EXCLUDE and
+INCLUDE with the point where the working puts it, undo and redo, nothing
+twice, the exclusion through a save and an open, `SET` on the import and on
+`READJUST`, the three hand-edit words over a point deleted by hand, a
+radiation job's and a network's residuals, every refusal);
+`survey_jobs_observations::excluding_an_observation_hands_the_survey_exclude_line_to_the_executor_as_one_undo_step`,
+`survey_jobs_observations::clearing_one_exclusion_and_ticking_another_is_one_readjust_line`
+and the view's other cases;
+`mcp_server::an_agent_reads_a_jobs_observations_and_leaves_the_bad_one_out` and
+`mcp_server::the_survey_job_tool_refuses_what_it_cannot_answer`;
+`cli.survey_jobs_and_observations_name_each_observation_by_id`,
+`cli.survey_exclude_leaves_an_observation_out_as_one_undo_step`,
+`cli.survey_import_sets_an_exclusion_and_residuals_report_the_pair`,
+`cli.survey_exclude_refuses_an_observation_the_job_does_not_have`,
+`cli.survey_observations_refuses_a_job_the_drawing_does_not_have`; and
+`qt_survey_jobs_dialog_excludes_an_observation_headless`.
+
+**Not done.**
+
+- An observation's `residual` is found by its record and the adjustment's
+  label for its kind: a meaned face pair is one observation to an
+  adjustment, carrying its face-left shot's record, so a face-right reading
+  shows none, and a zenith shows the height difference's. Tying a residual to
+  the raw observations it came from needs the adjustment to carry the report
+  rows of each input, which it has (`NetworkObservation`'s row and pointing)
+  but does not put in the report.
+- An id stored with a job names the same reading only while the reader
+  splits the file the same way. A later parser version that read one more
+  observation in a setup would shift the ids after it; the reduction warns of
+  an id the file no longer has, not of one that now names another reading.
+  Storing each excluded reading's record and kind beside its id, and checking
+  them on reading, would catch it.
+- The Observations and Residuals views read and reduce on the interface
+  thread, as their lines do; a job of the size the dialog's Preview takes to
+  a thread (`BACKGROUND_OBSERVATIONS`) freezes the window while they run.
+- Edit Adjustment does not show the job's exclusions (it keeps them); the
+  import wizard has no step to leave an observation out before the first
+  import - `SURVEY IMPORT ... SET observations.exclude=` does.
 
 ## The Survey menu: tools, the import wizard, and the points in the drawing
 

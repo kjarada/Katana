@@ -13,10 +13,11 @@
 //! Every tool is a thin shape over Session::run: a tool builds command lines,
 //! runs them, and hands back what the session printed. So there is one
 //! implementation of every verb, the one katana_cli and its tests exercise,
-//! and a tool can never do something the command line cannot. (Five tools run
+//! and a tool can never do something the command line cannot. (Six tools run
 //! no line and change nothing: katana_status, katana_customisation,
-//! katana_road_objects and katana_leaders read the Document through cad, for
-//! what no reply holds as structure, and katana_check_update runs the UPDATE
+//! katana_road_objects, katana_leaders and katana_survey_job read the Document
+//! through cad (the last through the app's survey job verbs), for what no
+//! reply holds as structure, and katana_check_update runs the UPDATE
 //! verbs' own CHECK and STATUS for an agent's surface - the session refuses
 //! every UPDATE line here.)
 //!
@@ -54,6 +55,7 @@ use katana_entity::EntityId;
 use katana_geometry::Vec2;
 
 use super::customisation::customisation_tool;
+use super::survey_job::survey_job_tool;
 use super::tools::{
     RunOptions, TOOL_STOPPED, Tool, ToolRefusal, ToolReply, argument, batch_reply,
     check_update_reply, hints, object_schema, one_line, optional_bool, property, quoted,
@@ -812,6 +814,12 @@ fn tools() -> &'static [Tool] {
                     "control=<id>;drawing;fixed;0;fixed;0;fixed;0 ",
                     "holds a point of the drawing, as FORWARD puts one there, and an import codes ",
                     "and strings the points it draws by the loaded survey codes unless told off), ",
+                    "a survey job's observations (SURVEY JOBS; SURVEY OBSERVATIONS <job> [SETUP ",
+                    "<name>] [TARGET <point>] lists them by id, <setup>.<number>; SURVEY EXCLUDE ",
+                    "<job> <id> ... [HANDEDITS keep|overwrite|refuse] leaves bad ones out and ",
+                    "re-adjusts the job as one undo step, SURVEY INCLUDE puts them back; SURVEY ",
+                    "READJUST <job> [SET key=value ...]; SURVEY RESIDUALS <job> [WORST n]; ",
+                    "katana_survey_job gives the same as JSON), ",
                     "survey codes (CODE, CODE LIST, CODE CHECK; LINEWORK [<scope>] [WHERE key=value ",
                     "...] [PROPERTY <name>] [ORDER number|entity] [CHORD <length>] [PREVIEW] joins ",
                     "coded points into lines, HELP ",
@@ -1021,9 +1029,11 @@ fn tools() -> &'static [Tool] {
                     "what each leader would say and makes nothing; without PREVIEW it makes them. ",
                     "LABELSTYLE NEW <name> kind=point text=\"...\" keeps a template by name, and ",
                     "LEADER FOR ... labelstyle=<name> makes leaders that read it. spread=on on LEADER ",
-                    "FOR, or LEADER SPREAD <scope>, keeps their notes apart, replying moved= ",
-                    "overlapping= (onnotes= of them still on a note; the rest only crossed by a line) ",
-                    "and still=<ids> for the ones it could not clear; viewrotation=<deg> ",
+                    "FOR, or LEADER SPREAD <scope>, keeps their notes apart and off the drawing's ",
+                    "words (texts, dimension figures, labels) and linework, replying moved= ",
+                    "overlapping= (onnotes= of them still on a note or words; the rest only crossed ",
+                    "by a line), online= (clear of those but left across linework, with nowhere ",
+                    "clear of it) and still=<ids> for the overlapping ones; viewrotation=<deg> ",
                     "(a sheet plan's rotation= in VIEW LIST) measures the notes level on that sheet. ",
                     "Which leaders: all of them; or \"ids\"; or the ones a scope and filter take - the ",
                     "same grammar as Global Modify, MODIFY and the UTILITY verbs: \"scope\" selection, ",
@@ -1091,8 +1101,9 @@ fn tools() -> &'static [Tool] {
                         (
                             "scope_where",
                             strings_property(
-                                "Conditions on what the scope takes: [\"LAYER=notes\", \
-                                 \"PROP=owner:Smith*\"].",
+                                "Conditions on what the scope takes, every one of which must \
+                                 hold: [\"LAYER=notes\", \"PROP=owner:Smith*\", \
+                                 \"PROP=lot:12\"].",
                             ),
                         ),
                     ]),
@@ -1225,6 +1236,10 @@ fn tools() -> &'static [Tool] {
             // The customisation as structured data, from its own file
             // (mcp::customisation).
             customisation_tool(),
+            // A survey job's observations and residuals, from its own file
+            // (mcp::survey_job); leaving one out is katana_run_commands'
+            // SURVEY EXCLUDE line.
+            survey_job_tool(),
             // ---- road objects (docs/road_objects.md) ----
             // Read from the Document, as the customisation is, so asking
             // leaves no line in the history of a session nobody typed into;
@@ -1581,10 +1596,10 @@ fn export_properties() -> Json {
         (
             "where",
             strings_property(
-                "Conditions on what the scope takes: [\"TYPE=polyline\", \
-                 \"PROP=owner:Smith*\"]. Without \"scope\" they filter the selection, as WHERE \
-                 alone does on the command line; \"scope\": \"drawing\" filters the whole \
-                 drawing.",
+                "Conditions on what the scope takes, every one of which must hold: \
+                 [\"TYPE=polyline\", \"PROP=owner:Smith*\", \"PROP=lot:12\"]. Without \"scope\" \
+                 they filter the selection, as WHERE alone does on the command line; \"scope\": \
+                 \"drawing\" filters the whole drawing.",
             ),
         ),
         (

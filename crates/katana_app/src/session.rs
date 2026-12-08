@@ -430,8 +430,9 @@ impl Session {
         if is_update_line(line) {
             return run_update(&mut self.updates, line, console);
         }
-        // SURVEY READ and SURVEY IMPORT: a survey field file, through
-        // surveyio, which the interpreter (cad) may not see (survey_verbs).
+        // SURVEY READ, IMPORT and EXPORT, and a survey job's verbs (JOBS,
+        // OBSERVATIONS, EXCLUDE ...): through surveyio, which the interpreter
+        // (cad) may not see (survey_verbs, survey_job_verbs).
         if survey_verbs::is_survey_line(line) {
             return match survey_verbs::run_survey_line(&mut self.document, line) {
                 Ok(reply) => {

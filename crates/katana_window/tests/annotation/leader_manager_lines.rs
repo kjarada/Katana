@@ -7,10 +7,15 @@
 //!
 //! Expected lines and counts are worked out by hand beside each assertion.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use katana_cad::annotation::dimension_build::AnchoredPoint;
 use katana_cad::annotation::leader_edit::{
     LeaderChange, LeaderNote, LeaderNoteKind, LeaderVertexMove,
 };
+use katana_cad::view_set::ViewSet;
+use katana_cad::viewport_layout::ViewKind;
 use katana_entity::{AnchorPoint, AnchorRef, ArrowHead, CalloutShape, EntityId};
 use katana_geometry::Point2;
 use katana_window::annotation::leader_manager::{
@@ -18,6 +23,7 @@ use katana_window::annotation::leader_manager::{
     leaders_for_line,
 };
 use katana_window::host::RecordingHost;
+use katana_window::viewport_widget::active_plan_turn_degrees;
 
 use crate::support::{Bench, interpreter_host, leader, recording_only_host, run};
 
@@ -590,6 +596,95 @@ mod leader_manager_lines {
             last_line(&bench),
             "BALLOON RENUMBER start=5 order=x LAYERS notes"
         );
+    }
+
+    #[test]
+    fn keeping_notes_apart_writes_the_turn_of_the_view_in_use_and_none_for_one_not_turned() {
+        // The window's plan view in use, turned 30 degrees as VIEW LIST gives a sheet's plan its
+        // rotation=, then -60.068488 (the field file's strips), then not turned.
+        let turn = Rc::new(Cell::new(30.0));
+        let read = Rc::clone(&turn);
+        let mut bench = Bench::new(recording_only_host(), move |document| {
+            LeaderManagerDialog::new(
+                document,
+                LeaderManagerContext {
+                    view_turn: Some(Rc::new(move || read.get())),
+                    ..LeaderManagerContext::default()
+                },
+            )
+        });
+
+        // Spread Overlapping Notes, over the Arrange scope's selection: the options before it.
+        bench.dialog.show_tab(Tab::Arrange);
+        bench.draw();
+        assert!(bench.dialog.spread_selection(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER SPREAD gap=1 viewrotation=30 SELECTION"
+        );
+        turn.set(-60.068488);
+        assert!(bench.dialog.spread_selection(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER SPREAD gap=1 viewrotation=-60.068488 SELECTION"
+        );
+        turn.set(30.0);
+
+        // For Selection with Keep the notes apart: after spread=, and only with it.
+        bench.dialog.show_tab(Tab::ForSelection);
+        bench.draw();
+        assert!(bench.dialog.make_for_selection(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER FOR text=\"\" angle=45 length=10 SELECTION",
+            "not kept apart: no turn to measure for"
+        );
+        bench.fill("leaderForSpread", "on");
+        assert!(bench.dialog.make_for_selection(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER FOR text=\"\" angle=45 length=10 spread=1 viewrotation=30 SELECTION"
+        );
+
+        // The Attribute Template tab's Make Leaders, which keeps them apart to begin with.
+        bench.dialog.show_tab(Tab::Template);
+        bench.draw();
+        bench.fill("leaderTemplateText", "IL {prop.invert:.2f}");
+        assert!(bench.dialog.make_template_leaders(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER FOR template=\"IL {prop.invert:.2f}\" angle=45 length=10 spread=1 \
+             viewrotation=30 SELECTION"
+        );
+
+        // Not turned: each line is the line it was, with no viewrotation=.
+        turn.set(0.0);
+        assert!(bench.dialog.make_template_leaders(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER FOR template=\"IL {prop.invert:.2f}\" angle=45 length=10 spread=1 SELECTION"
+        );
+        bench.dialog.show_tab(Tab::ForSelection);
+        bench.draw();
+        assert!(bench.dialog.make_for_selection(&mut bench.host));
+        assert_eq!(
+            last_line(&bench),
+            "LEADER FOR text=\"\" angle=45 length=10 spread=1 SELECTION"
+        );
+        bench.dialog.show_tab(Tab::Arrange);
+        bench.draw();
+        assert!(bench.dialog.spread_selection(&mut bench.host));
+        assert_eq!(last_line(&bench), "LEADER SPREAD gap=1 SELECTION");
+    }
+
+    #[test]
+    fn a_plan_view_on_screen_is_not_turned_so_its_lines_carry_no_viewrotation() {
+        // The window's own answer (annotation_workbench hands it to the manager): a plan view on
+        // screen is drawn north up, and with no plan view open there is no turn either.
+        let mut views = ViewSet::new();
+        assert_eq!(active_plan_turn_degrees(&views), 0.0);
+        views.add(ViewKind::Plan);
+        assert_eq!(active_plan_turn_degrees(&views), 0.0);
     }
 
     #[test]

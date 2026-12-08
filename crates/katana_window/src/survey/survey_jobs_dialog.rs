@@ -18,6 +18,14 @@
 //!                beside it.
 //! Remove Job     asks on the page, with or without the job's points, then cad's
 //!                RemoveSurveyJobCommand: one undo step.
+//! Observations   each observation of the job's file by its id (<setup>.<number>), what it
+//!                measured and what the reduction made of it (katana_app's job_observations,
+//!                which SURVEY OBSERVATIONS prints), an Exclude check on each, a setup filter.
+//!                Apply builds the SURVEY EXCLUDE, INCLUDE or READJUST line the ticks say and
+//!                hands it to the window's executor, as if typed: one undo step.
+//! Residuals      what the reduction makes of the observations (job_residuals, SURVEY
+//!                RESIDUALS): face pairs and repeated shots for radiation, the adjustments'
+//!                residuals and standardised residuals for a traverse or a network.
 //! ```
 //!
 //! NON-MODAL and one of it: the workbench keeps it. The list follows the document - an undo, a
@@ -25,28 +33,38 @@
 //! C++'s listener refreshed it on the event loop).
 //!
 //! As the C++ does, Apply and Remove execute their cad command on the drawing themselves - one
-//! undo step each - rather than handing a verb line to the executor.
+//! undo step each - rather than handing a verb line to the executor. The Observations view's
+//! Apply is new and hands its line over: a person's exclusion is a line an agent types too
+//! (docs/survey.md, "Leaving out an observation").
 //!
-//! Reading and reducing a large job run on a thread of their own (survey_task).
+//! Reading and reducing a large job run on a thread of their own (survey_task); the Observations
+//! and Residuals views read and reduce on the interface thread, as their lines do.
 //!
 //! Object names (an interface: the headless --dialog, --fill and --press):
 //!
 //! ```text
 //! dialog   surveyJobsDialog
 //! list     jobs (column 0 is the job id: --fill jobs=job-1 chooses it)
-//! buttons  viewReport editAdjustment exportReport browseExport removeJob confirmRemove
-//!          cancelRemove previewAdjustment applyAdjustment close cancelTask
+//! buttons  viewReport editAdjustment showObservations showResiduals exportReport browseExport removeJob
+//!          confirmRemove cancelRemove previewAdjustment applyAdjustment applyExclusions close
+//!          cancelTask
 //! fields   exportFormat exportFile removeWithPoints handEdits and the options
-//!          (reduction_options_widget)
+//!          (reduction_options_widget); observationSetup observationHandEdits
+//!          excludeObservation (the chosen observation's Exclude)
 //! shown    jobSummary removeQuestion handEditsFound shifts shiftSummary jobReport oldReport
-//!          newReport (each with its Sections, Browser and Summary) task taskStatus message
+//!          newReport (each with its Sections, Browser and Summary) observations (column 0 the
+//!          id: --fill observations=1.7 chooses it) observationsSummary residualsKind residuals
+//!          task taskStatus message
 //! ```
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Context, Ui};
+use katana_app::survey_job_verbs::{
+    ObservationRow, ObservationState, ResidualsListing, job_observations, job_residuals,
+};
 use katana_cad::linework_verbs::survey_import_finish;
 use katana_cad::survey_job::{
     HandEditPolicy, ReadjustSurveyJobCommand, RemoveSurveyJobCommand, SurveyJob, SurveyJobContext,
@@ -59,7 +77,7 @@ use katana_core::{Error, Result};
 use katana_entity::EntityId;
 use katana_survey::reduction::{ComputedPoint, ReductionOutcome};
 use katana_survey::reduction_report::{ComputationMethod, ReductionReport, render_html};
-use katana_survey::{ReductionSettings, SurveyPoint, SurveyProject};
+use katana_survey::{ObservationId, ReductionSettings, SurveyPoint, SurveyProject};
 use katana_surveyio::{
     ReadOptions, ReadResult, SiblingFile, format_registry, read_survey, siblings_in_memory,
 };
@@ -100,12 +118,221 @@ const HAND_EDITS: [(&str, HandEditPolicy); 2] = [
     ),
 ];
 
+/// The HANDEDITS word of each of HAND_EDITS, in its order: what the Observations view's Apply
+/// writes on its line.
+const HAND_EDIT_WORDS: [&str; 2] = ["keep", "overwrite"];
+
+/// The Observations view's columns; the last is the Exclude check.
+const OBSERVATION_COLUMNS: [&str; 9] = [
+    "Id",
+    "Setup",
+    "Target",
+    "Kind",
+    "Value",
+    "Face",
+    "State",
+    "Face spread",
+    "Exclude",
+];
+const EXCLUDE_COLUMN: usize = 8;
+
+/// The Observations view's rows on screen, as a report's (REPORT_ROWS_ON_SCREEN): a job of a
+/// hundred thousand observations lays out in no reasonable time, and a setup chosen shows its own.
+const OBSERVATION_ROWS_ON_SCREEN: usize = 2_000;
+
+/// What the Observations view's setup choice says for no filter.
+const ALL_SETUPS: &str = "all setups";
+
+/// The Residuals view's columns.
+const RESIDUAL_COLUMNS: [&str; 5] = ["Of", "What", "Value", "Standardised", "State"];
+
 /// The export's formats, in the choice's order, with the extension each adds.
 const EXPORT_FORMATS: [(&str, ReportFileFormat, &str); 3] = [
     ("HTML", ReportFileFormat::Html, ".html"),
     ("plain text", ReportFileFormat::Text, ".txt"),
     ("PDF", ReportFileFormat::Pdf, ".pdf"),
 ];
+
+/// Seconds of arc in a radian: 180 / pi degrees of 3600 seconds each.
+const SECONDS_PER_RADIAN: f64 = 648_000.0 / std::f64::consts::PI;
+
+fn set_excluded(set: &mut BTreeSet<ObservationId>, id: ObservationId, on: bool) {
+    if on {
+        set.insert(id);
+    } else {
+        set.remove(&id);
+    }
+}
+
+fn ids_text<'a>(ids: impl Iterator<Item = &'a ObservationId>) -> Vec<String> {
+    ids.map(|id| format!("{id}")).collect()
+}
+
+/// An angle in seconds of arc (radians in), or a length in millimetres (metres in), to a tenth:
+/// how a face pair's spread or a residual is read.
+fn small_value(value: f64, angular: bool) -> String {
+    if angular {
+        format!("{}\"", qt_fixed(value * SECONDS_PER_RADIAN, 1))
+    } else {
+        format!("{} mm", qt_fixed(value * 1000.0, 1))
+    }
+}
+
+/// One row of the Observations view: an angle as degrees, minutes and seconds, a length in
+/// metres, a GNSS kind's components as they are.
+fn observation_cells(row: &ObservationRow) -> Vec<String> {
+    let angular = row.unit == "rad";
+    let value = match row.values.as_slice() {
+        [one] if angular => katana_survey::angles::format_dms(*one, 1)
+            .unwrap_or_else(|_| katana_core::text::format_exact_real(*one)),
+        [one] => qt_fixed(*one, 4),
+        many => many
+            .iter()
+            .map(|each| katana_core::text::format_exact_real(*each))
+            .collect::<Vec<String>>()
+            .join(", "),
+    };
+    let state = if row.state == ObservationState::Rejected && !row.reason.is_empty() {
+        format!("rejected: {}", row.reason)
+    } else {
+        String::from(row.state.word())
+    };
+    vec![
+        format!("{}", row.id),
+        row.setup.clone(),
+        row.target.clone(),
+        row.kind.clone(),
+        value,
+        String::from(match row.face {
+            katana_survey::Face::Left => "left",
+            katana_survey::Face::Right => "right",
+            katana_survey::Face::Unknown => "",
+        }),
+        state,
+        row.face_spread
+            .map(|spread| small_value(spread, angular))
+            .unwrap_or_default(),
+        // The Exclude check's text: the box says it all.
+        String::new(),
+    ]
+}
+
+/// What the Residuals view says the job's residuals are.
+fn residuals_kind_text(listing: &ResidualsListing) -> String {
+    if listing.kind == "radiation" {
+        return format!(
+            "Radiation: nothing is adjusted, so the measure is each face-left / face-right \
+             pair's spread ({} pair(s), {} outside tolerance) and each point shot again from \
+             another setup ({} misclosure(s)), worst first.",
+            listing.face_pairs_total, listing.outside_tolerance, listing.misclosures_total
+        );
+    }
+    format!(
+        "{} ({}): each observation's residual and standardised residual, worst first - {} \
+         residual(s), {} flagged or rejected; then the face pairs ({}, {} outside tolerance) and \
+         the misclosures ({}).",
+        if listing.kind == "traverse" {
+            "Traverse"
+        } else {
+            "Network"
+        },
+        listing.method,
+        listing.residuals_total,
+        listing.flagged,
+        listing.face_pairs_total,
+        listing.outside_tolerance,
+        listing.misclosures_total
+    )
+}
+
+fn within_words(within: Option<bool>) -> String {
+    String::from(match within {
+        Some(true) => "within tolerance",
+        Some(false) => "OUTSIDE TOLERANCE",
+        None => "",
+    })
+}
+
+/// The Residuals view's rows: the adjustments' residuals first for a traverse or a network, the
+/// face pairs first for radiation - what the kind is measured by leads - then the rest, and the
+/// points with their precision.
+fn residual_cells(listing: &ResidualsListing) -> Vec<Vec<String>> {
+    let millimetres = |value: Option<f64>| {
+        value.map_or_else(|| String::from("-"), |value| qt_fixed(value * 1000.0, 1))
+    };
+    let pairs = listing.face_pairs.iter().map(|pair| {
+        let mut spreads = Vec::new();
+        if let Some(spread) = pair.horizontal {
+            spreads.push(format!("H {}", small_value(spread, true)));
+        }
+        if let Some(spread) = pair.zenith {
+            spreads.push(format!("Z {}", small_value(spread, true)));
+        }
+        if let Some(spread) = pair.distance {
+            spreads.push(format!("D {}", small_value(spread, false)));
+        }
+        vec![
+            String::from("face pair"),
+            format!(
+                "{} to {} ({}/{})",
+                pair.setup, pair.target, pair.left, pair.right
+            ),
+            spreads.join(", "),
+            String::new(),
+            within_words(Some(pair.within)),
+        ]
+    });
+    let misclosures = listing.misclosures.iter().map(|row| {
+        let mut parts = Vec::new();
+        if let Some(linear) = row.linear {
+            parts.push(small_value(linear, false));
+        }
+        if let Some(height) = row.height {
+            parts.push(format!("height {}", small_value(height, false)));
+        }
+        if let Some(angular) = row.angular {
+            parts.push(small_value(angular, true));
+        }
+        vec![
+            String::from("misclosure"),
+            row.name.clone(),
+            parts.join(", "),
+            String::new(),
+            within_words(row.within),
+        ]
+    });
+    let residuals = listing.residuals.iter().map(|row| {
+        vec![
+            row.of.clone(),
+            row.observation.clone(),
+            small_value(row.residual, row.angular),
+            row.standardised
+                .map_or_else(|| String::from("-"), |value| qt_fixed(value, 2)),
+            String::from(row.state),
+        ]
+    });
+    let mut rows: Vec<Vec<String>> = if listing.kind == "radiation" {
+        pairs.chain(misclosures).chain(residuals).collect()
+    } else {
+        residuals.chain(pairs).chain(misclosures).collect()
+    };
+    rows.extend(listing.points.iter().map(|point| {
+        vec![
+            String::from("point"),
+            point.id.clone(),
+            format!(
+                "N {} mm, E {} mm, H {} mm",
+                millimetres(point.sigma_northing),
+                millimetres(point.sigma_easting),
+                millimetres(point.sigma_height)
+            ),
+            String::new(),
+            point.method.clone(),
+        ]
+    }));
+    rows.truncate(OBSERVATION_ROWS_ON_SCREEN);
+    rows
+}
 
 /// "2026-09-24 10:15" from an ISO 8601 time; the text as it is otherwise.
 fn short_time(iso: &str) -> String {
@@ -194,7 +421,7 @@ struct JobsForm {
     remove_question: String,
     remove_with_points: bool,
     remove_with_points_text: String,
-    /// 0: the job's report; 1: the edit page.
+    /// 0: the job's report; 1: the edit page; 2: the Observations view; 3: the Residuals view.
     page: usize,
     job_report: ReductionReportView,
     options: ReductionOptionsWidget,
@@ -214,6 +441,25 @@ struct JobsForm {
     pressed: Vec<&'static str>,
     job_changed: bool,
     options_changed: bool,
+    /// 2: the Observations view; its job, the job's setups (the filter's items after
+    /// ALL_SETUPS), its rows and their ids, row for row.
+    observations_job: String,
+    observation_setup: Choice,
+    observation_setups: Vec<String>,
+    observation_rows: Vec<Vec<String>>,
+    observation_ids: Vec<ObservationId>,
+    observation_current: Option<usize>,
+    observation_hand_edits: Choice,
+    observation_setup_changed: bool,
+    /// "9 of 9 observations": what the view lists of the job's.
+    observations_listed: String,
+    /// The job's exclusions as stored, and as the ticks now say: Apply's line is the difference.
+    stored_exclusions: BTreeSet<ObservationId>,
+    pending_exclusions: BTreeSet<ObservationId>,
+    /// 3: the Residuals view.
+    residuals_kind: String,
+    residual_rows: Vec<Vec<String>>,
+    residual_current: Option<usize>,
 }
 
 /// The Survey Jobs dialog (the C++ SurveyJobsDialog).
@@ -288,6 +534,20 @@ impl SurveyJobsDialog {
                 pressed: Vec::new(),
                 job_changed: false,
                 options_changed: false,
+                observations_job: String::new(),
+                observation_setup: Choice::at(0),
+                observation_setups: Vec::new(),
+                observation_rows: Vec::new(),
+                observation_ids: Vec::new(),
+                observation_current: None,
+                observation_hand_edits: Choice::at(0),
+                observation_setup_changed: false,
+                observations_listed: String::new(),
+                stored_exclusions: BTreeSet::new(),
+                pending_exclusions: BTreeSet::new(),
+                residuals_kind: String::new(),
+                residual_rows: Vec::new(),
+                residual_current: None,
             },
             editing_job: String::new(),
             read: None,
@@ -323,6 +583,7 @@ impl SurveyJobsDialog {
         self.form.job_changed = false;
         self.form.options_changed = false;
         self.form.task_cancelled = false;
+        self.form.observation_setup_changed = false;
         let shown = self
             .frame
             .show(&ctx, &mut self.form, Self::draw_body, |ui, form| {
@@ -356,6 +617,9 @@ impl SurveyJobsDialog {
         if self.form.job_changed {
             self.job_chosen(host);
         }
+        if self.form.observation_setup_changed {
+            self.show_observations(host, true);
+        }
         if self.form.options_changed && self.outcome.is_some() && !self.preview_is_current(host) {
             self.form
                 .new_report
@@ -366,6 +630,9 @@ impl SurveyJobsDialog {
             match name {
                 "viewReport" => self.view_report(host),
                 "editAdjustment" => self.edit_adjustment(host, &ctx),
+                "showObservations" => self.show_observations(host, false),
+                "showResiduals" => self.show_residuals(host),
+                "applyExclusions" => self.apply_exclusions(host),
                 "removeJob" => self.ask_remove(host),
                 "confirmRemove" => self.confirm_remove(host),
                 "cancelRemove" => self.form.remove_shown = false,
@@ -439,6 +706,18 @@ impl SurveyJobsDialog {
                     "editAdjustment",
                     "Edit Adjustment",
                     "Change the job's reduction and adjustment and re-run it",
+                ),
+                (
+                    "showObservations",
+                    "Observations",
+                    "Each observation of the job's file by its id: leave a bad one out and \
+                     re-reduce",
+                ),
+                (
+                    "showResiduals",
+                    "Residuals",
+                    "What the reduction makes of the job's observations: face pairs, repeated \
+                     shots, residuals",
                 ),
                 (
                     "removeJob",
@@ -519,14 +798,26 @@ impl SurveyJobsDialog {
         } else {
             super::survey_dialogs::hidden(ui, "removeRow", remove_row);
         }
+        // The page in front is drawn; the report and the edit page behind it are drawn offstage,
+        // as a stacked widget's other pages are, so a fill still reaches them. The Observations
+        // and Residuals views are drawn only in front: offstage, a job's every observation would
+        // be laid out each frame for nobody.
         if form.page == 0 {
             form.job_report.ui(ui);
+        } else {
+            super::survey_dialogs::offstage(ui, "surveyJobsReport", |ui| form.job_report.ui(ui));
+        }
+        if form.page == 1 {
+            Self::edit_page(ui, form, busy);
+        } else {
             super::survey_dialogs::offstage(ui, "surveyJobsEdit", |ui| {
                 Self::edit_page(ui, form, busy)
             });
-        } else {
-            super::survey_dialogs::offstage(ui, "surveyJobsReport", |ui| form.job_report.ui(ui));
-            Self::edit_page(ui, form, busy);
+        }
+        if form.page == 2 {
+            Self::observations_page(ui, form, busy);
+        } else if form.page == 3 {
+            Self::residuals_page(ui, form);
         }
         if form.task.ui(ui) {
             form.task_cancelled = true;
@@ -627,6 +918,127 @@ impl SurveyJobsDialog {
                 });
             });
         });
+    }
+
+    fn observations_page(ui: &mut Ui, form: &mut JobsForm, busy: bool) {
+        muted(
+            ui,
+            "Each observation of the job's file by its id - <setup>.<number>, as SURVEY \
+             OBSERVATIONS lists them - and what the reduction made of it. Tick Exclude to leave \
+             one out, clear it to put one back; Apply re-reduces the job - one undo step.",
+        );
+        ui.horizontal(|ui| {
+            ui.label("Setup:");
+            let mut setups: Vec<&str> = vec![ALL_SETUPS];
+            setups.extend(form.observation_setups.iter().map(String::as_str));
+            if choice_of(ui, "observationSetup", &setups, &mut form.observation_setup).changed() {
+                form.observation_setup_changed = true;
+            }
+            ui.label("Points changed by hand:");
+            let policies: Vec<&str> = HAND_EDITS.iter().map(|(label, _)| *label).collect();
+            choice_of(
+                ui,
+                "observationHandEdits",
+                &policies,
+                &mut form.observation_hand_edits,
+            )
+            .on_hover_text(
+                "What Apply does with the job's points moved, re-levelled or deleted by hand \
+                 since the job placed them",
+            );
+            if ui
+                .add_enabled_ui(!busy, |ui| {
+                    drive::button(ui, "applyExclusions", "Apply").on_hover_text(
+                        "Re-reduce the job with the observations ticked left out: one undo step",
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                form.pressed.push("applyExclusions");
+            }
+        });
+        // The chosen row's Exclude by name, so a headless run and a test tick it as a person
+        // ticks the box in its row.
+        let chosen = form
+            .observation_current
+            .and_then(|row| form.observation_ids.get(row))
+            .copied();
+        ui.add_enabled_ui(chosen.is_some(), |ui| {
+            let mut on = chosen.is_some_and(|id| form.pending_exclusions.contains(&id));
+            if drive::check(
+                ui,
+                "excludeObservation",
+                "Exclude the chosen observation",
+                &mut on,
+            )
+            .changed()
+                && let Some(id) = chosen
+            {
+                set_excluded(&mut form.pending_exclusions, id, on);
+            }
+        });
+        let to_apply = form
+            .pending_exclusions
+            .symmetric_difference(&form.stored_exclusions)
+            .count();
+        coloured_label(
+            ui,
+            "observationsSummary",
+            &format!(
+                "{}; {} left out now; {to_apply} change(s) to apply.",
+                form.observations_listed,
+                form.stored_exclusions.len()
+            ),
+            if to_apply > 0 {
+                palette::accent().to_egui()
+            } else {
+                palette::text_muted().to_egui()
+            },
+        );
+        let states: Vec<bool> = form
+            .observation_ids
+            .iter()
+            .map(|id| form.pending_exclusions.contains(id))
+            .collect();
+        let shown = crate::annotation::dialog_support::table_look(
+            ui,
+            "observations",
+            &OBSERVATION_COLUMNS,
+            &form.observation_rows,
+            form.observation_current,
+            &[],
+            Some((EXCLUDE_COLUMN, states.as_slice())),
+            crate::annotation::dialog_support::TableLook {
+                fill: true,
+                empty: "Press Observations with a job chosen to list its observations.",
+            },
+        );
+        if let Some(at) = shown.chosen {
+            form.observation_current = Some(at);
+        }
+        if let Some((at, on)) = shown.checked
+            && let Some(&id) = form.observation_ids.get(at)
+        {
+            set_excluded(&mut form.pending_exclusions, id, on);
+        }
+    }
+
+    fn residuals_page(ui: &mut Ui, form: &mut JobsForm) {
+        coloured_label(
+            ui,
+            "residualsKind",
+            &form.residuals_kind,
+            palette::text_muted().to_egui(),
+        );
+        crate::shell::dialog::pick_table(
+            ui,
+            "residuals",
+            &RESIDUAL_COLUMNS,
+            &form.residual_rows,
+            &mut form.residual_current,
+            "The reduction gives nothing to list: no face pair, repeated shot or adjustment.",
+        );
     }
 
     fn show_error(&mut self, host: &mut dyn Host, error: &Error) {
@@ -739,6 +1151,13 @@ impl SurveyJobsDialog {
             let html = viewable_report_html(&job.report_html, VIEWED_REPORT_BYTES);
             self.form.job_report.set_report_html(&html);
         }
+        // The view in front follows the job chosen, and the job itself when an Apply, an undo or
+        // a line changed it.
+        match self.form.page {
+            2 => self.show_observations(host, false),
+            3 => self.show_residuals(host),
+            _ => {}
+        }
     }
 
     fn view_report(&mut self, host: &mut dyn Host) {
@@ -751,6 +1170,152 @@ impl SurveyJobsDialog {
         };
         self.form.page = 0;
         self.form.job_report.set_report_html(&html);
+    }
+
+    /// The Observations view of the job chosen: its observations as the job's settings reduce
+    /// them now (katana_app's job_observations, which SURVEY OBSERVATIONS prints), those of the
+    /// setup chosen. `keep_ticks`: the Exclude ticks not yet applied stay, as when only the
+    /// filter changed; otherwise they are the job's own exclusions again.
+    fn show_observations(&mut self, host: &mut dyn Host, keep_ticks: bool) {
+        let Some(job_id) = self.current_job(host.document()).map(|job| job.id.clone()) else {
+            self.show_message("Choose a job first.");
+            return;
+        };
+        let same_job = self.form.observations_job == job_id;
+        if !same_job {
+            self.form.observation_setup = Choice::at(0);
+            self.form.observation_current = None;
+        }
+        let setup = self
+            .form
+            .observation_setup
+            .index
+            .filter(|&at| at > 0 && same_job)
+            .and_then(|at| self.form.observation_setups.get(at - 1))
+            .cloned();
+        let listing = match job_observations(host.document(), &job_id, setup.as_deref(), None) {
+            Ok(listing) => listing,
+            Err(error) => {
+                self.show_error(host, &error);
+                return;
+            }
+        };
+        let stored: BTreeSet<ObservationId> = host
+            .document()
+            .find_survey_job(&job_id)
+            .map(|job| job.settings.excluded_observations.iter().copied().collect())
+            .unwrap_or_default();
+        if !keep_ticks || !same_job {
+            self.form.pending_exclusions = stored.clone();
+        }
+        self.form.stored_exclusions = stored;
+        self.form.observations_job = job_id;
+        let shown = listing.rows.len().min(OBSERVATION_ROWS_ON_SCREEN);
+        self.form.observation_rows = listing.rows[..shown]
+            .iter()
+            .map(observation_cells)
+            .collect();
+        self.form.observation_ids = listing.rows[..shown].iter().map(|row| row.id).collect();
+        if self
+            .form
+            .observation_current
+            .is_some_and(|row| row >= shown)
+        {
+            self.form.observation_current = None;
+        }
+        self.form.observations_listed = format!(
+            "{shown} of the {} observations of {} shown{}",
+            listing.observations,
+            listing.file,
+            if shown < listing.rows.len() {
+                " (the first of those the filter took: choose a setup for the rest)"
+            } else {
+                ""
+            }
+        );
+        self.form.observation_setups = listing.setups;
+        self.form.page = 2;
+    }
+
+    /// The Residuals view of the job chosen (katana_app's job_residuals, which SURVEY RESIDUALS
+    /// prints).
+    fn show_residuals(&mut self, host: &mut dyn Host) {
+        let Some(job_id) = self.current_job(host.document()).map(|job| job.id.clone()) else {
+            self.show_message("Choose a job first.");
+            return;
+        };
+        match job_residuals(host.document(), &job_id, None) {
+            Ok(listing) => {
+                self.form.residuals_kind = residuals_kind_text(&listing);
+                self.form.residual_rows = residual_cells(&listing);
+                self.form.residual_current = None;
+                self.form.page = 3;
+            }
+            Err(error) => self.show_error(host, &error),
+        }
+    }
+
+    /// The line the Observations view's Apply hands the executor: SURVEY EXCLUDE with the ids
+    /// newly ticked, SURVEY INCLUDE with those newly cleared, or - when there are both - SURVEY
+    /// READJUST with the whole list as observations.exclude, so one Apply is one line and one
+    /// undo step; each ends with the HANDEDITS word chosen beside Apply. None when the ticks are
+    /// what the job has.
+    pub fn exclusions_line(&self) -> Option<String> {
+        let form = &self.form;
+        if form.observations_job.is_empty() {
+            return None;
+        }
+        let added = ids_text(form.pending_exclusions.difference(&form.stored_exclusions));
+        let removed = ids_text(form.stored_exclusions.difference(&form.pending_exclusions));
+        let hand_edits = HAND_EDIT_WORDS[form.observation_hand_edits.index.unwrap_or(0).min(1)];
+        let job = &form.observations_job;
+        Some(match (added.is_empty(), removed.is_empty()) {
+            (true, true) => return None,
+            (false, true) => format!(
+                "SURVEY EXCLUDE {job} {} HANDEDITS {hand_edits}",
+                added.join(" ")
+            ),
+            (true, false) => format!(
+                "SURVEY INCLUDE {job} {} HANDEDITS {hand_edits}",
+                removed.join(" ")
+            ),
+            (false, false) => format!(
+                "SURVEY READJUST {job} SET observations.exclude={} HANDEDITS {hand_edits}",
+                ids_text(form.pending_exclusions.iter()).join(",")
+            ),
+        })
+    }
+
+    /// Apply of the Observations view: its line run by the window's executor, as if typed - logged,
+    /// and one undo step. The job's settings change with it, so the next read of the list (refresh,
+    /// at once) reads this view again too, its ticks the job's own (job_chosen).
+    fn apply_exclusions(&mut self, host: &mut dyn Host) {
+        let Some(line) = self.exclusions_line() else {
+            self.show_message(
+                "Nothing to apply: tick Exclude on an observation, or clear one, first.",
+            );
+            return;
+        };
+        let outcome = host.run(&line);
+        if !outcome.ok {
+            self.form.message = outcome
+                .error
+                .lines()
+                .next()
+                .map_or_else(|| format!("{line} was refused."), String::from);
+            self.form.message_is_error = true;
+            return;
+        }
+        let said = outcome
+            .reply
+            .lines()
+            .next()
+            .map(String::from)
+            .unwrap_or_default();
+        self.show_message(&format!(
+            "Applied {line}: {said}. Undo puts the job and its points back."
+        ));
+        self.refresh(host);
     }
 
     fn edit_adjustment(&mut self, host: &mut dyn Host, ctx: &Context) {

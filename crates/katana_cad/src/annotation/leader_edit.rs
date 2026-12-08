@@ -1001,10 +1001,10 @@ pub fn leaders_for(
 }
 
 /// LEADER FOR's spread=: the leaders about to be made moved apart from each
-/// other and from every leader the drawing has, before the one command is
-/// made of them, measured as the command line measures a note. `room.gap` is
-/// paper millimetres here. What it moved and what it could not clear, for the
-/// reply.
+/// other, from every leader the drawing has and from its words and linework
+/// (spread_notes), before the one command is made of them, measured as the
+/// command line measures a note. `room.gap` is paper millimetres here. What
+/// it moved and what it could not clear, for the reply.
 fn spread_new_leaders(
     model: &Model,
     changes: &mut ChangeSet,

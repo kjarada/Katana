@@ -42,6 +42,24 @@ if(KATANA_TEST_CLI)
         PASS_REGULAR_EXPRESSION
             "scope=drawing where=\"TYPE=leader\" matched=2 selected=2 types=leader:2[\r\n]+2 recoloured"
         FAIL_REGULAR_EXPRESSION "error")
+    # Several PROP= conditions, every one of which must hold (docs/cad.md,
+    # "Scope and filter"): of three points, string 15 holds 1 and 2 and code
+    # EU holds 1 and 3, so SELECT DRAWING WHERE PROP=string:15 PROP=code:EU
+    # takes point 1 alone - not the three either condition takes, nor the two
+    # the last alone takes.
+    add_test(NAME cli.select_where_two_properties_takes_only_what_carries_both
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+            ${KATANA_PROGRAM_katana_cli}
+            -c "POINT 0,0" -c "POINT 10,0" -c "POINT 20,0"
+            -c "SELECT NONE" -c "SELECT 1" -c "PROP SET string 15" -c "PROP SET code EU"
+            -c "SELECT NONE" -c "SELECT 2" -c "PROP SET string 15" -c "PROP SET code TREE"
+            -c "SELECT NONE" -c "SELECT 3" -c "PROP SET string 16" -c "PROP SET code EU"
+            -c "SELECT NONE" -c "SELECT DRAWING WHERE PROP=string:15 PROP=code:EU")
+    set_tests_properties(cli.select_where_two_properties_takes_only_what_carries_both
+        PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "scope=drawing where=\"PROP=string:15 PROP=code:EU\" matched=1 selected=1 types=point:1"
+        FAIL_REGULAR_EXPRESSION "error")
     # MODIFY ... SET STYLE.SYMBOLSCALE= (docs/cad.md, "Global Modify"): the
     # square 0.3 wide that a point's style draws, doubled to 0.6.
     add_test(NAME cli.modify_scales_the_symbol_size_of_the_styles_its_scope_wears
@@ -986,7 +1004,7 @@ if(KATANA_TEST_CLI)
                 -c "POINT 1.5,0" -c "POINT 2,0"
                 -c "LEADER FOR DRAWING text=NOTE spread=on" -c "LEADER SPREAD DRAWING")
     set_tests_properties(cli.leader_spread_keeps_crowded_notes_apart_and_says_what_it_did PROPERTIES
-        PASS_REGULAR_EXPRESSION "created leaders=5 ids=[0-9,]+ skipped=0 moved=[1-5] overlapping=0 onnotes=0.*spread leaders=5 moved=0 overlapping=0 onnotes=0 gap=1"
+        PASS_REGULAR_EXPRESSION "created leaders=5 ids=[0-9,]+ skipped=0 moved=[1-5] overlapping=0 onnotes=0 online=0.*spread leaders=5 moved=0 overlapping=0 onnotes=0 online=0 gap=1"
         FAIL_REGULAR_EXPRESSION "still=|error")
     add_test(NAME cli.a_leader_that_would_say_nothing_stops_the_script
         COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
@@ -1733,6 +1751,68 @@ if(KATANA_TEST_CLI)
         COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
                 ${KATANA_PROGRAM_katana_cli} -c "SURVEY READ \"${_fld}\" LAYER x")
     set_tests_properties(cli.survey_refuses_an_unknown_option PROPERTIES WILL_FAIL TRUE)
+    # The survey job verbs (docs/survey.md, "Leaving out an observation") on
+    # the hand-built tests/surveyio/data/fld/exclusion.fld: a setup on CP1
+    # (1000 E, 5000 N) oriented on CP2 due north at circle 0, and 101 shot on
+    # both faces at zenith 90 and 50.000 m, face left at circle 90, face right
+    # at 270.01 - 36" off its partner. Its observations, three to a record:
+    # 1.1-1.3 the backsight (record 10), 1.4-1.6 101 face left (record 11),
+    # 1.7-1.9 101 face right (record 12). By hand: with the pair, the mean
+    # direction 90.005 puts 101 at 1000 + 50 cos 0.005 = 1049.9999998096 E,
+    # 5000 - 50 sin 0.005 = 4999.9956366771 N (LIST's eight decimals:
+    # 1049.99999981, 4999.99563668); with 1.7 left out, face left alone
+    # puts it at 1050 E, 5000 N. The zeniths are 90, so curvature and refraction
+    # move neither (the horizontal correction is proportional to 50 cos 90 = 0).
+    set(_fld_exclusion "${PROJECT_SOURCE_DIR}/tests/surveyio/data/fld/exclusion.fld")
+    add_test(NAME cli.survey_jobs_and_observations_name_each_observation_by_id
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "SURVEY IMPORT \"${_fld_exclusion}\""
+                -c "SURVEY JOBS" -c "SURVEY OBSERVATIONS job-1 TARGET 101")
+    set_tests_properties(cli.survey_jobs_and_observations_name_each_observation_by_id PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "jobs count=1[\r\n]+job id=job-1 file=exclusion\\.fld format=opcode-field-file setups=1 observations=9 points=3 excluded=0 method=radiation layer=survey/points[\r\n]+observations job=job-1 file=exclusion\\.fld setups=1 observations=9 excluded=0 listed=6 method=radiation[\r\n]+observation id=1\\.4 [^\r\n]+[\r\n]+observation id=1\\.5 [^\r\n]+[\r\n]+observation id=1\\.6 [^\r\n]+[\r\n]+observation id=1\\.7 setup=CP1 at=CP1 target=101 kind=\"horizontal direction\" value=[^ ]+ unit=rad face=right pointing=[0-9]+ record=12 excluded=no state=used face_spread=[^ \r\n]+[\r\n]"
+        FAIL_REGULAR_EXPRESSION "error")
+    # SURVEY EXCLUDE leaves 1.7 out and re-adjusts the job, ONE undo step: 101
+    # moves to 1050,5000, and UNDO puts it back where the pair put it.
+    add_test(NAME cli.survey_exclude_leaves_an_observation_out_as_one_undo_step
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "SURVEY IMPORT \"${_fld_exclusion}\""
+                -c "SURVEY EXCLUDE job-1 1.7" -c "LIST" -c "UNDO" -c "LIST")
+    set_tests_properties(cli.survey_exclude_leaves_an_observation_out_as_one_undo_step PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "readjusted job=job-1 excluded=1 moved=1 created=0 removed=0 edited_by_hand=0 deleted_by_hand=0 not_drawn=0 hand_edits=keep[\r\n]+excluded id=1\\.7 setup=CP1 target=101 kind=\"horizontal direction\" face=right record=12[\r\n]+point id=101 change=moved[\r\n]+reduction method=radiation adjustments=0 rejected=0.*at 1000,5000[\r\n]+[^\r\n]+at 1000,5100[\r\n]+[^\r\n]+at 1050,5000[\r\n].*at 1000,5000[\r\n]+[^\r\n]+at 1000,5100[\r\n]+[^\r\n]+at 1049\\.99999981,4999\\.99563668"
+        FAIL_REGULAR_EXPRESSION "error")
+    # The same exclusion as a setting of the import, and the residual report
+    # of the radiation job it makes: its one face pair, CP1 to 101, has no
+    # horizontal spread left to check and is within tolerance.
+    add_test(NAME cli.survey_import_sets_an_exclusion_and_residuals_report_the_pair
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli}
+                -c "SURVEY IMPORT \"${_fld_exclusion}\" SET observations.exclude=1.7"
+                -c "SURVEY RESIDUALS job-1")
+    set_tests_properties(cli.survey_import_sets_an_exclusion_and_residuals_report_the_pair
+        PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "setting key=observations\\.exclude value=1\\.7[\r\n]+imported job=job-1 entities=3 .*excluded id=1\\.7 setup=CP1 target=101 .*residuals job=job-1 kind=radiation method=radiation face_pairs=1 outside_tolerance=0 misclosures=0 residuals=0 flagged=0 [^\r\n]+[\r\n]+face_pair setup=CP1 target=101 left=[0-9]+ right=[0-9]+ horizontal=none [^\r\n]* within=yes"
+        FAIL_REGULAR_EXPRESSION "error")
+    # Refused, naming what is wrong, each before the STATUS after it: an
+    # observation the job does not have, and a job the drawing does not have.
+    add_test(NAME cli.survey_exclude_refuses_an_observation_the_job_does_not_have
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "SURVEY IMPORT \"${_fld_exclusion}\""
+                -c "SURVEY EXCLUDE job-1 4.2" -c "STATUS")
+    set_tests_properties(cli.survey_exclude_refuses_an_observation_the_job_does_not_have
+        PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: NotFound: survey job job-1 has no observation 4\\.2"
+        FAIL_REGULAR_EXPRESSION "Entities:|readjusted job")
+    add_test(NAME cli.survey_observations_refuses_a_job_the_drawing_does_not_have
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "SURVEY IMPORT \"${_fld_exclusion}\""
+                -c "SURVEY OBSERVATIONS job-9" -c "STATUS")
+    set_tests_properties(cli.survey_observations_refuses_a_job_the_drawing_does_not_have
+        PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: NotFound: this drawing has no survey job job-9. its jobs are job-1"
+        FAIL_REGULAR_EXPRESSION "Entities:|observations job")
     # An RTK job, tests/surveyio/data/fld/gnss.fld: each coordinate written
     # " 2" (a blank before the opcode) with its date and time in the column
     # after it, and its receiver's "GNSS Solution" in an attribute group (124,
@@ -2202,7 +2282,7 @@ if(KATANA_TEST_CLI)
             FAIL_REGULAR_EXPRESSION "Entities:|imported job")
     endfunction()
     katana_survey_refusal(an_unknown_setting "SET bogus=1"
-        "InvalidArgument: 'bogus' is not a reduction setting; the settings are atmospheric, .*, iterations\\.max, control \\[SET bogus=1\\]")
+        "InvalidArgument: 'bogus' is not a reduction setting; the settings are atmospheric, .*, iterations\\.max, control, observations\\.exclude \\[SET bogus=1\\]")
     katana_survey_refusal(a_setting_that_is_not_a_number "SET refraction.k=abc"
         "ParseFailure: line 2 of the reduction settings: 'abc' is not a number \\(refraction\\.k\\) \\[SET refraction\\.k=abc\\]")
     katana_survey_refusal(a_setting_outside_its_range "SET refraction.k=2"

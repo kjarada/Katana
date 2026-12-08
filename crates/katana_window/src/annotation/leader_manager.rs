@@ -97,6 +97,7 @@ use katana_cad::annotation::leader_presets::{
     PresetReads, leader_context, leader_preset_named, leader_presets, preset_info,
     recognise_preset, resolve_leader_preset,
 };
+use katana_cad::annotation::leader_spread::DEFAULT_GAP_MM;
 use katana_cad::global_modify::match_entities;
 use katana_cad::survey_coding::code_property_candidates;
 use katana_cad::{Document, DocumentChange, ListenerHandle};
@@ -216,6 +217,11 @@ const NOT_APPLIED: &str =
 
 /// The views the scopes' "What a view shows" lists, shared by the three scopes.
 pub type LeaderViews = Rc<dyn Fn() -> Vec<ScopeFilterView>>;
+
+/// The turn of the plan view the notes are read in, in degrees as VIEW LIST gives a sheet's plan
+/// its rotation= (viewport_widget's active_plan_turn_degrees): read when a line is built, since
+/// the active view changes without the drawing changing.
+pub type LeaderViewTurn = Rc<dyn Fn() -> f64>;
 
 /// Whether `note` ends inside an expression field it opened - "{=" and no ':' or '}' after it -
 /// where a value is written as its bare name. "{{" and "}}" are literal braces.
@@ -420,15 +426,39 @@ pub fn leaders_for_line(
     )
 }
 
-/// The same with `spread=<gap mm>` when `spread` is Some: the notes made kept apart from each
-/// other and from the drawing's leaders, in the same step (cad's leader_spread).
+/// Keeping the notes apart, as a line writes it: the clearance, and the turn of the view the notes
+/// are read in, so they are measured level on its sheet as it draws them (cad's leader_spread).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NoteSpread {
+    /// Paper millimetres: LEADER FOR's spread=, LEADER SPREAD's gap=.
+    pub gap: f64,
+    /// Degrees, as VIEW LIST gives a sheet's plan its rotation=: viewrotation=, written only for a
+    /// view that is turned.
+    pub view_rotation: f64,
+}
+
+impl NoteSpread {
+    /// ` viewrotation=<deg>` for a turned view; nothing for one that is not, whose line is the
+    /// line it always was.
+    fn view_rotation_words(&self) -> String {
+        if self.view_rotation != 0.0 && self.view_rotation.is_finite() {
+            format!(" viewrotation={}", format_exact_real(self.view_rotation))
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// The same with `spread=<gap mm>` (and the view's turn) when `spread` is Some: the notes made
+/// kept apart from each other and from the drawing's leaders, words and linework, in the same step
+/// (cad's leader_spread).
 pub fn leaders_for_line_spread(
     balloon: bool,
     scope: &str,
     change: &LeaderChange,
     angle_degrees: f64,
     length_millimetres: f64,
-    spread: Option<f64>,
+    spread: Option<NoteSpread>,
 ) -> Result<String> {
     if scope.trim().is_empty() {
         return Err(Error::new(
@@ -443,8 +473,12 @@ pub fn leaders_for_line_spread(
         ));
     }
     let words = leader_option_words(change)?;
-    let spread = spread.map_or_else(String::new, |gap| {
-        format!(" spread={}", format_exact_real(gap))
+    let spread = spread.map_or_else(String::new, |spread| {
+        format!(
+            " spread={}{}",
+            format_exact_real(spread.gap),
+            spread.view_rotation_words()
+        )
     });
     // The options first: a WHERE in the scope's words takes every key=value after it.
     Ok(format!(
@@ -456,8 +490,9 @@ pub fn leaders_for_line_spread(
     ))
 }
 
-/// LEADER SPREAD <scope> [gap=mm]: the notes of the leaders the scope takes kept apart.
-pub fn leaders_spread_line(scope: &str, gap_millimetres: f64) -> Result<String> {
+/// LEADER SPREAD gap=<mm> [viewrotation=<deg>] <scope>: the notes of the leaders the scope takes
+/// kept apart, the options before the scope as a WHERE in it takes every key=value after it.
+pub fn leaders_spread_line(scope: &str, spread: NoteSpread) -> Result<String> {
     if scope.trim().is_empty() {
         return Err(Error::new(
             ErrorCode::InvalidArgument,
@@ -465,18 +500,22 @@ pub fn leaders_spread_line(scope: &str, gap_millimetres: f64) -> Result<String> 
         ));
     }
     Ok(format!(
-        "LEADER SPREAD gap={} {}",
-        format_exact_real(gap_millimetres),
+        "LEADER SPREAD gap={}{} {}",
+        format_exact_real(spread.gap),
+        spread.view_rotation_words(),
         scope.trim()
     ))
 }
 
 /// What the dialog is given by the window, besides the host it is drawn with (whose `run` is the
-/// executor its lines run through): the open views the scopes' "What a view shows" lists.
+/// executor its lines run through): the open views the scopes' "What a view shows" lists, and the
+/// turn of the plan view in use, which keeping notes apart measures them for.
 #[derive(Default)]
 pub struct LeaderManagerContext {
     /// None: the scopes offer one "Whole drawing view" hiding nothing.
     pub views: Option<LeaderViews>,
+    /// None: notes are measured level in the model, as in a view that is not turned.
+    pub view_turn: Option<LeaderViewTurn>,
 }
 
 // ---- the helpers --------------------------------------------------------------------------------
@@ -1091,6 +1130,9 @@ pub struct LeaderManagerDialog {
     // Attribute Template
     template: TemplateTab,
 
+    /// The turn of the plan view in use, for the lines that keep notes apart (note_spread).
+    view_turn: Option<LeaderViewTurn>,
+
     pressed: Option<Pressed>,
     /// Set by the document when the drawing is replaced (File > New, Open): the next refresh
     /// starts the form afresh rather than applying edits meant for the old drawing to a leader of
@@ -1211,6 +1253,7 @@ impl LeaderManagerDialog {
             align_ready: false,
             renumber_ready: false,
             template: TemplateTab::new(scope("leaderTemplate")),
+            view_turn: context.view_turn.clone(),
             pressed: None,
             replaced,
             _replaced_registration,
@@ -2542,6 +2585,15 @@ impl LeaderManagerDialog {
         self.for_note_changed(document);
     }
 
+    /// Keeping notes apart as the plan view in use reads them: the default clearance, and that
+    /// view's turn (0 when no view is given, or it is not turned).
+    fn note_spread(&self) -> NoteSpread {
+        NoteSpread {
+            gap: DEFAULT_GAP_MM,
+            view_rotation: self.view_turn.as_ref().map_or(0.0, |turn| turn()),
+        }
+    }
+
     /// Make for Selection: LEADER FOR (or BALLOON FOR) of what the scope takes, in one step.
     pub fn make_for_selection(&mut self, host: &mut dyn Host) -> bool {
         self.for_report.clear();
@@ -2554,6 +2606,7 @@ impl LeaderManagerDialog {
             }
         };
         let options = self.for_options(host.document());
+        let spread = self.for_spread.then(|| self.note_spread());
         // The options first, then the scope: a WHERE takes every key=value after it.
         let line = leaders_for_line_spread(
             options.balloon,
@@ -2561,8 +2614,7 @@ impl LeaderManagerDialog {
             &options.change,
             self.for_angle,
             self.for_length,
-            self.for_spread
-                .then_some(katana_cad::annotation::leader_spread::DEFAULT_GAP_MM),
+            spread,
         );
         let mut outcome = VerbOutcome::default();
         if !self.submit(host, line, Some(&mut outcome)) {
@@ -2595,7 +2647,7 @@ impl LeaderManagerDialog {
     pub fn make_template_leaders(&mut self, host: &mut dyn Host) -> bool {
         self.template.report.clear();
         self.template.scope_report.clear();
-        let line = self.template.make_line(host.document());
+        let line = self.template.make_line(host.document(), self.note_spread());
         let mut outcome = VerbOutcome::default();
         if !self.submit(host, line, Some(&mut outcome)) {
             return false;
@@ -2679,7 +2731,8 @@ impl LeaderManagerDialog {
     }
 
     /// Spread Overlapping Notes: LEADER SPREAD of what the Arrange scope takes - each note that
-    /// sits on another note or leader line moved clear, the tips staying - as one step.
+    /// sits on another note, a leader line, the drawing's words or its linework moved clear, the
+    /// tips staying - as one step, measured as the plan view in use draws the notes.
     pub fn spread_selection(&mut self, host: &mut dyn Host) -> bool {
         let scope = match self.arrange_scope.verb_words() {
             Ok(scope) => scope,
@@ -2688,21 +2741,19 @@ impl LeaderManagerDialog {
                 return false;
             }
         };
-        let line = leaders_spread_line(
-            &scope,
-            katana_cad::annotation::leader_spread::DEFAULT_GAP_MM,
-        );
+        let line = leaders_spread_line(&scope, self.note_spread());
         let mut outcome = VerbOutcome::default();
         if !self.submit(host, line, Some(&mut outcome)) {
             return false;
         }
         if let Some(record) = record_with(&outcome.reply, "moved") {
             self.arrange_report = format!(
-                "spread={} moved={} overlapping={} onnotes={}",
+                "spread={} moved={} overlapping={} onnotes={} online={}",
                 record.value("leaders").unwrap_or("0"),
                 record.value("moved").unwrap_or("0"),
                 record.value("overlapping").unwrap_or("0"),
-                record.value("onnotes").unwrap_or("0")
+                record.value("onnotes").unwrap_or("0"),
+                record.value("online").unwrap_or("0")
             );
             // The notes it could not clear, to be dragged by hand.
             if let Some(still) = record.value("still") {
@@ -3758,8 +3809,10 @@ impl LeaderManagerDialog {
                             .add_enabled_ui(align, |ui| {
                                 button(ui, "leaderSpread", "Spread Overlapping Notes")
                                     .on_hover_text(
-                                        "Move each note that sits on another note or leader line \
-                                         clear of it, the tips staying (LEADER SPREAD)",
+                                        "Move each note that sits on another note, a leader line, \
+                                         a text, a label or linework clear of it, the tips \
+                                         staying, as the plan view in use draws the notes \
+                                         (LEADER SPREAD)",
                                     )
                                     .clicked()
                             })

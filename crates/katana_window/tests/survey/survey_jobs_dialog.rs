@@ -4,6 +4,7 @@
 //! report is exported as HTML, text and PDF; it is removed after a confirmation on the page; and
 //! the list reads a job's last adjustment back from its report.
 
+use katana_app::survey_verbs::run_survey_line;
 use katana_cad::linework_verbs::survey_import_finish;
 use katana_cad::survey_job::{
     ImportSurveyJobCommand, SurveyJobImport, default_reduction, reduction_context_for,
@@ -22,12 +23,14 @@ use katana_survey::{
 use katana_surveyio::{ReadOptions, format_registry, read_survey};
 use katana_window::RecordingHost;
 use katana_window::drive::Harness;
+use katana_window::host::VerbOutcome;
+use katana_window::host::recording::{Answer, HostParts};
 use katana_window::survey::reduction_report_view::display_report;
 use katana_window::survey::survey_job_support::{adjustment_from_report_text, report_input_for};
 use katana_window::survey::survey_jobs_dialog::{SurveyJobsDialog, viewable_report_html};
 
 use crate::window_support::Scratch;
-use crate::{cells, logged, path_text, survey_ui_data};
+use crate::{cells, logged, path_text, survey_ui_data, surveyio_data};
 
 const DIALOG: &str = "surveyJobsDialog";
 
@@ -179,6 +182,56 @@ fn global_test(statistic: f64, lower: f64, upper: f64) -> ReportGlobalTest {
         significance_level: 0.05,
         passed: true,
     }
+}
+
+/// tests/surveyio/data/fld/exclusion.fld imported by SURVEY IMPORT, and the dialog over it with
+/// the session's survey verbs (katana_app::survey_verbs::run_survey_line) as its executor -
+/// where the window's command line sends a SURVEY line, so a line the dialog hands over runs as
+/// it runs there. The file: a setup on CP1 (E 1000, N 5000) oriented on CP2 due north, and 101
+/// shot on both faces at zenith 90 and 50.000 m, its face-right circle reading 270.01 deg - 36"
+/// off its face-left 90 deg. Its observations, three to a record: 1.1-1.3 the backsight, 1.4-1.6
+/// 101 face left, 1.7-1.9 101 face right.
+fn exclusion_session() -> Session {
+    let mut document = Document::new(None);
+    let file = path_text(&surveyio_data("fld/exclusion.fld"));
+    let reply = run_survey_line(&mut document, &format!("SURVEY IMPORT \"{file}\""))
+        .unwrap_or_else(|error| panic!("{}", error.describe()));
+    assert!(reply.contains("\nimported job="), "{reply}");
+    let job_id = document.survey_jobs()[0].id.clone();
+    let mut dialog = SurveyJobsDialog::new();
+    dialog.show();
+    let host = RecordingHost::with_document(document).answering(Answer::Custom(Box::new(
+        |parts: &mut HostParts, line: &str| match run_survey_line(&mut parts.document, line) {
+            Ok(reply) => VerbOutcome::new(true, &reply, ""),
+            Err(error) => VerbOutcome::new(false, "", &error.describe()),
+        },
+    )));
+    let mut session = Session {
+        harness: Harness::new(),
+        host,
+        dialog,
+        job_id,
+    };
+    session.harness.target(DIALOG);
+    session.run();
+    session
+}
+
+/// Where the drawing has point `number`: (E, N).
+fn placed(document: &Document, number: &str) -> (f64, f64) {
+    let point = point_numbered(document, number).unwrap_or_else(|| panic!("no point {number}"));
+    let Geometry::Point(at) = point.geometry else {
+        panic!("{number} is no point");
+    };
+    (at.position.x, at.position.y)
+}
+
+#[track_caller]
+fn near(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        (actual - expected).abs() <= tolerance,
+        "{actual} is not within {tolerance} of {expected}"
+    );
 }
 
 mod survey_jobs_dialog {
@@ -512,5 +565,153 @@ mod survey_jobs_dialog {
             .map(|each| each.name)
             .collect();
         assert_eq!(styles, ["Peg Line"]);
+    }
+}
+
+/// The Observations and Residuals views (docs/survey.md, "Leaving out an observation"), on
+/// exclusion.fld (exclusion_session).
+mod survey_jobs_observations {
+    use super::*;
+
+    #[test]
+    fn its_observations_view_lists_each_observation_by_its_id_with_its_face_spread() {
+        let mut session = exclusion_session();
+        session.click("showObservations");
+        let rows = session.rows("observations");
+        let ids: Vec<&str> = rows.iter().map(|row| row[0].as_str()).collect();
+        assert_eq!(
+            ids,
+            ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9"]
+        );
+        // 1.7: the face-right reading of 101, 270 00 36, and its pair's horizontal spread,
+        // 0.01 deg = 36.0", by hand.
+        let bad = &rows[6];
+        assert_eq!(bad[1], "CP1");
+        assert_eq!(bad[2], "101");
+        assert_eq!(bad[3], "horizontal direction");
+        assert_eq!(bad[5], "right");
+        assert_eq!(bad[6], "used");
+        assert_eq!(bad[7], "36.0\"");
+        // The face-left reading of the same pair has the same spread; the distances none (0.0 mm).
+        assert_eq!(rows[3][7], "36.0\"");
+        assert_eq!(rows[8][7], "0.0 mm");
+        let summary = session.report("observationsSummary");
+        assert!(
+            summary.starts_with("9 of the 9 observations of exclusion.fld shown; 0 left out now"),
+            "{summary}"
+        );
+    }
+
+    // Ticking 1.7's Exclude and pressing Apply hands the executor the line a person would type,
+    // and the line re-adjusts the job: 101 from the face-left reading alone, due east of CP1 at
+    // 50 m - E 1050, N 5000 - where with the pair it was at the mean direction 90.005 deg:
+    // E 1000 + 50 cos 0.005 = 1049.9999998096, N 5000 - 50 sin 0.005 = 4999.9956366769 (the
+    // zenith is 90 on both faces, so curvature and refraction move neither by a micrometre).
+    // One Undo puts the exclusion and the point back.
+    #[test]
+    fn excluding_an_observation_hands_the_survey_exclude_line_to_the_executor_as_one_undo_step() {
+        let mut session = exclusion_session();
+        let (east, north) = placed(session.document(), "101");
+        near(east, 1049.9999998096, 1e-6);
+        near(north, 4999.9956366769, 1e-6);
+        session.click("showObservations");
+        session.fill("observations", "1.7");
+        session.fill("excludeObservation", "on");
+        assert!(
+            session
+                .report("observationsSummary")
+                .ends_with("1 change(s) to apply.")
+        );
+        session.click("applyExclusions");
+
+        assert_eq!(
+            session.host.lines(),
+            [format!("SURVEY EXCLUDE {} 1.7 HANDEDITS keep", session.job_id)]
+        );
+        let job = &session.document().survey_jobs()[0];
+        assert_eq!(
+            job.settings.excluded_observations,
+            [katana_survey::ObservationId::new(1, 7)]
+        );
+        let (east, north) = placed(session.document(), "101");
+        near(east, 1050.0, 1e-6);
+        near(north, 5000.0, 1e-6);
+        // The view is read again from the job: 1.7 is the person's now, ticked.
+        let rows = session.rows("observations");
+        assert_eq!(rows[6][6], "excluded");
+        let message = session.report("message");
+        assert!(message.contains("readjusted job="), "{message}");
+
+        session.host.document_mut().undo().expect("undone");
+        assert!(
+            session.document().survey_jobs()[0]
+                .settings
+                .excluded_observations
+                .is_empty()
+        );
+        let (east, north) = placed(session.document(), "101");
+        near(east, 1049.9999998096, 1e-6);
+        near(north, 4999.9956366769, 1e-6);
+    }
+
+    // Clearing one exclusion and ticking another in one Apply is ONE line - the whole list as
+    // observations.exclude on SURVEY READJUST - so it is one undo step, not two.
+    #[test]
+    fn clearing_one_exclusion_and_ticking_another_is_one_readjust_line() {
+        let mut session = exclusion_session();
+        session.click("showObservations");
+        session.fill("observations", "1.7");
+        session.fill("excludeObservation", "on");
+        session.click("applyExclusions");
+        session.fill("observations", "1.7");
+        session.fill("excludeObservation", "off");
+        session.fill("observations", "1.9");
+        session.fill("excludeObservation", "on");
+        let line = session.dialog.exclusions_line().expect("a line");
+        assert_eq!(
+            line,
+            format!(
+                "SURVEY READJUST {} SET observations.exclude=1.9 HANDEDITS keep",
+                session.job_id
+            )
+        );
+        session.click("applyExclusions");
+        assert_eq!(
+            session.document().survey_jobs()[0]
+                .settings
+                .excluded_observations,
+            [katana_survey::ObservationId::new(1, 9)]
+        );
+        assert_eq!(session.host.lines().len(), 2);
+    }
+
+    #[test]
+    fn apply_with_nothing_ticked_or_cleared_runs_no_line() {
+        let mut session = exclusion_session();
+        session.click("showObservations");
+        assert_eq!(session.dialog.exclusions_line(), None);
+        session.click("applyExclusions");
+        assert!(session.host.lines().is_empty());
+        assert!(
+            session.report("message").starts_with("Nothing to apply"),
+            "{}",
+            session.report("message")
+        );
+    }
+
+    // A radiation job is measured by its face pairs: the one pair, CP1 to 101, 36.0" apart in
+    // the horizontal, outside the default 10", leads the view.
+    #[test]
+    fn its_residuals_view_says_a_radiation_job_is_measured_by_its_face_pairs() {
+        let mut session = exclusion_session();
+        session.click("showResiduals");
+        let kind = session.report("residualsKind");
+        assert!(kind.starts_with("Radiation: nothing is adjusted"), "{kind}");
+        assert!(kind.contains("(1 pair(s), 1 outside tolerance)"), "{kind}");
+        let rows = session.rows("residuals");
+        assert_eq!(rows[0][0], "face pair");
+        assert!(rows[0][1].starts_with("CP1 to 101 ("), "{:?}", rows[0]);
+        assert!(rows[0][2].starts_with("H 36.0\""), "{:?}", rows[0]);
+        assert_eq!(rows[0][4], "OUTSIDE TOLERANCE");
     }
 }

@@ -72,8 +72,9 @@ const DISPLACED_RINGS: [f64; 2] = [2.0, 4.0];
 // length, in order of preference: the middle, then outwards.
 const SLIDE_POSITIONS: [f64; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
 // The grid cell of the overlap search, in millimetres on paper: about four
-// lines of 2.5 mm text, so a label's box meets a handful of cells.
-const GRID_CELL_MILLIMETRES: f64 = 10.0;
+// lines of 2.5 mm text, so a label's box meets a handful of cells. Spreading
+// leader notes (leader_spread.rs) buckets its obstacles in the same grid.
+pub(crate) const GRID_CELL_MILLIMETRES: f64 = 10.0;
 // How far past the view a label's anchor may be and still have its text
 // reach into it, in millimetres on paper.
 const REACH_MILLIMETRES: f64 = 30.0;
@@ -239,7 +240,7 @@ fn segments_cross(a: Point2, b: Point2, c: Point2, d: Point2) -> bool {
         && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
-fn segment_meets_convex(polygon: &[Point2], segment: &Segment2) -> bool {
+pub(crate) fn segment_meets_convex(polygon: &[Point2], segment: &Segment2) -> bool {
     if point_in_convex(polygon, segment.start) || point_in_convex(polygon, segment.end) {
         return true;
     }
@@ -272,17 +273,18 @@ fn nearest_on_boundary(polygon: &[Point2], p: Point2) -> Point2 {
     best
 }
 
-// A uniform grid over boxes, for the overlap search. Keyed by cell in an
-// ordered map: the lookups ask only "is anything here", so no answer depends on
-// the order, and an ordered map keeps it so.
-struct Grid {
+// A uniform grid over boxes, for the overlap search (and leader_spread.rs's).
+// Keyed by cell in an ordered map: the lookups ask "is anything here", or
+// gather what is and count it once each, so no answer depends on the order,
+// and an ordered map keeps it so.
+pub(crate) struct Grid {
     cell: f64,
     cells: BTreeMap<(i64, i64), Vec<usize>>,
-    oversized: Vec<usize>,
+    pub(crate) oversized: Vec<usize>,
 }
 
 impl Grid {
-    fn new(cell: f64) -> Self {
+    pub(crate) fn new(cell: f64) -> Self {
         Self {
             cell: if cell > 0.0 { cell } else { 1.0 },
             cells: BTreeMap::new(),
@@ -290,7 +292,7 @@ impl Grid {
         }
     }
 
-    fn any_near(&self, bounds: &Box2, mut visit: impl FnMut(usize) -> bool) -> bool {
+    pub(crate) fn any_near(&self, bounds: &Box2, mut visit: impl FnMut(usize) -> bool) -> bool {
         let (x0, y0, x1, y1) = self.range(bounds);
         for x in x0..=x1 {
             for y in y0..=y1 {
@@ -307,7 +309,7 @@ impl Grid {
         false
     }
 
-    fn insert(&mut self, bounds: &Box2, index: usize) {
+    pub(crate) fn insert(&mut self, bounds: &Box2, index: usize) {
         let (x0, y0, x1, y1) = self.range(bounds);
         // A box too big for the grid (a label the size of the drawing) is put
         // on every cell it covers up to a limit, and past it on a list every
@@ -696,7 +698,7 @@ pub fn convex_overlap(a: &[Point2], b: &[Point2]) -> bool {
     !separated(a, b) && !separated(b, a)
 }
 
-fn append_path(path: &[Point2], closed: bool, out: &mut Vec<Segment2>, limit: usize) {
+pub(crate) fn append_path(path: &[Point2], closed: bool, out: &mut Vec<Segment2>, limit: usize) {
     for pair in path.windows(2) {
         if out.len() >= limit {
             break;
@@ -755,11 +757,20 @@ pub fn append_dimension_keep_out(
     for curve in &dimension.curves {
         append_path(curve, false, out, limit);
     }
-    if dimension.text.is_empty() || !(dimension.text_height > 0.0) {
-        return;
+    if let Some(corners) = dimension_text_box(dimension) {
+        append_box(&corners, out, limit);
     }
-    // The figures' box from the baseline's left end, as the dimension draws
-    // them: its estimated width, and a quarter height of room either side.
+}
+
+/// The box of a dimension's figures, as the placer and spreading leader notes
+/// (leader_spread.rs) keep out of it: from the baseline's left end, its
+/// estimated width (the placer is a judgement of where there is room, not a
+/// typesetter) and a quarter height of room either side. None for a
+/// dimension with no figures.
+pub fn dimension_text_box(dimension: &DimensionDrawing) -> Option<[Point2; 4]> {
+    if dimension.text.is_empty() || !(dimension.text_height > 0.0) {
+        return None;
+    }
     let width = estimated_width(&dimension.text) * dimension.text_height;
     let along = unit(dimension.text_rotation);
     let up = along.perpendicular();
@@ -767,11 +778,7 @@ pub fn append_dimension_keep_out(
     let corner = dimension.text_anchor - along * margin - up * margin;
     let x = along * (width + 2.0 * margin);
     let y = up * (dimension.text_height + 2.0 * margin);
-    append_box(
-        &[corner, corner + x, corner + x + y, corner + y],
-        out,
-        limit,
-    );
+    Some([corner, corner + x, corner + x + y, corner + y])
 }
 
 // An arc chorded at sixteen a turn, at least four chords.
@@ -827,6 +834,12 @@ pub fn append_linework(geometry: &Geometry, out: &mut Vec<Segment2>, limit: usiz
         _ => {}
     }
 }
+
+/// As much keep-out as a caller with no view gathers (LABEL LAYOUT, a file's
+/// export, spreading leader notes): the plan painter's own bound on what it
+/// collects in one paint (its MAXIMUM_LINEWORK), so a drawing too large for
+/// it is judged the same way everywhere.
+pub const KEEP_OUT_LIMIT: usize = 200_000;
 
 /// Everything a label keeps out of in the whole drawing at 1 : `scale`: the
 /// linework and the notes', leaders' and dimensions' keep-out of every

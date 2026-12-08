@@ -26,14 +26,10 @@ use katana_math::numerics::tolerance;
 
 use crate::annotation::drawing::{Drawing, TextMeasure};
 use crate::annotation::label_layout::{
-    LabelLayoutOptions, label_entities, label_keep_out, layout_labels,
+    KEEP_OUT_LIMIT, LabelLayoutOptions, label_entities, label_keep_out, layout_labels,
 };
 use crate::annotation::leader_draw::build_leader;
 use crate::dimension_draw::{DimensionDrawing, build_dimension, resolve_dimension_style};
-
-// As much of the keep-out as the plan view gathers (the plan painter's
-// MAXIMUM_LINEWORK), so a file is judged as the screen is.
-const KEEP_OUT_LIMIT: usize = 200_000;
 
 /// By annotation entity: the shapes it is drawn as. An entry with no shapes
 /// is an annotation that draws nothing at this scale - a label the placer

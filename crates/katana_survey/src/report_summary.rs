@@ -75,6 +75,19 @@ pub fn rejected_observations(report: &ReductionReport) -> usize {
     rows + outliers
 }
 
+/// How many observations the person left out (excluded_observations of the
+/// settings) that the file has: the report's rows marked excluded. Never among
+/// rejected_observations, which counts what the reduction threw away of what
+/// it was given: a person's exclusion counted there would read as a fault in
+/// the data.
+pub fn excluded_observations(report: &ReductionReport) -> usize {
+    report
+        .observations
+        .iter()
+        .filter(|observation| observation.excluded)
+        .count()
+}
+
 /// The settings' adjustment as a person reads it: "radiation", "traverse,
 /// Bowditch", "network, horizontal and levels".
 pub fn method_text(settings: &ReductionSettings) -> String {

@@ -60,7 +60,8 @@ use crate::annotation::dimension_build::{
 };
 use crate::annotation::drawing::estimated_measure;
 use crate::annotation::label_layout::{
-    LabelLayoutOptions, label_entities, label_keep_out, layout_labels, shown_label_text,
+    KEEP_OUT_LIMIT, LabelLayoutOptions, label_entities, label_keep_out, layout_labels,
+    shown_label_text,
 };
 use crate::annotation::leader_draw::code_properties;
 use crate::annotation::leader_edit::{
@@ -83,10 +84,6 @@ use crate::scope_verbs::{
     ScopeSource, ScopeViewProvider, ScopeWords, is_scope_word, is_where_key, match_scope,
     parse_scope_words, scope_record,
 };
-
-// LABEL LAYOUT's keep-out at most: the plan painter's own bound, so a drawing
-// too large for it is judged the same way on both.
-const LAYOUT_LINEWORK_LIMIT: usize = 200_000;
 
 fn upper_case(text: &str) -> String {
     text.to_ascii_uppercase()
@@ -1299,7 +1296,7 @@ impl CommandInterpreter {
                     model,
                     options.scale,
                     &options.measure,
-                    LAYOUT_LINEWORK_LIMIT,
+                    KEEP_OUT_LIMIT,
                     &leader_context(document),
                 );
                 options.linework = linework;
@@ -2157,8 +2154,8 @@ impl CommandInterpreter {
 
         if !balloon && action == "SPREAD" {
             // The notes of the leaders named or a scope takes moved apart from
-            // each other and from every other leader (leader_spread.rs), the
-            // tips staying, as one step.
+            // each other, from every other leader and from the drawing's words
+            // and linework (leader_spread.rs), the tips staying, as one step.
             let subject = subject_of(args, 1, args.len(), &["gap", "viewrotation"])?;
             let parsed = &subject.args;
             if parsed.positional.is_empty() && subject.scope.is_none() {
@@ -2189,7 +2186,7 @@ impl CommandInterpreter {
             if picked.ids.is_empty() {
                 return Ok(with_scope(
                     &picked,
-                    "spread leaders=0 moved=0 overlapping=0 onnotes=0",
+                    "spread leaders=0 moved=0 overlapping=0 onnotes=0 online=0",
                 ));
             }
             let spread = spread_leaders(
@@ -2207,11 +2204,12 @@ impl CommandInterpreter {
             return Ok(with_scope(
                 &picked,
                 &format!(
-                    "spread leaders={} moved={} overlapping={} onnotes={} gap={}{still}",
+                    "spread leaders={} moved={} overlapping={} onnotes={} online={} gap={}{still}",
                     count.count,
                     count.moved,
                     count.overlapping,
                     count.on_notes,
+                    count.on_linework,
                     real(gap)
                 ),
             ));
@@ -2472,10 +2470,11 @@ impl CommandInterpreter {
                         .filter_map(|&index| ids.get(index).copied())
                         .collect();
                     format!(
-                        " moved={} overlapping={} onnotes={}{}",
+                        " moved={} overlapping={} onnotes={} online={}{}",
                         count.moved,
                         count.overlapping,
                         count.on_notes,
+                        count.on_linework,
                         still_of(&still)
                     )
                 })
@@ -3021,13 +3020,15 @@ Leader    LEADER p p [p...] [text= | template= | labelstyle=] [arrow=closed|open
           LEADER FOR id...|<scope> [text=|template=|labelstyle=|preset=] [angle=deg length=mm]
           a leader to each entity, one undo step (a point, mid-line, mid-arc, inside a lot);
           PREVIEW says what each would say and makes nothing; spread=on|mm keeps their notes
-          apart from each other and from the drawing's leaders
+          apart from each other, from the drawing's leaders and from its words and linework
           LEADER ATTRIBUTES id...|<scope>   every value a template can name across them, with
           how many have it and an example (Annotate > Attribute Leaders... builds one)
-          LEADER SPREAD id...|<scope> [gap=mm]   a note that sits on another note or leader
-          line moved to the first clear place around it, the tip staying; one undo step; still=
-          names the notes it could not clear. viewrotation=deg (here and on FOR) measures the
-          notes as a plan view turned so draws them, level on its sheet
+          LEADER SPREAD id...|<scope> [gap=mm]   a note that sits on another note, a leader
+          line, a text, a dimension's figures, a label or linework moved to the first clear
+          place around it, the tip staying; one undo step; still= names the notes it could not
+          clear of words and leader lines, online= counts those left only across linework.
+          viewrotation=deg (here and on FOR) measures the notes as a plan view turned so draws
+          them, level on its sheet
           LEADER ALIGN id id...|<scope> [x=] [spacing=mm]   the notes in a column
           BALLOON p p [p...] [n=number | template= | labelstyle=] [style= paper=]   a numbered
           circle callout; BALLOON FOR id...|<scope> numbers one to each entity;

@@ -16,7 +16,7 @@ use katana_core::text::{split_lines, trimmed};
 use katana_core::{ErrorCode, Result, Status};
 use katana_survey::reduction::{ComputedPoint, ReductionContext, ReductionOutcome};
 use katana_survey::{ReductionSettings, SurveyPoint, SurveyProject};
-use katana_surveyio::{ReadOptions, SiblingFile, format_registry, read_survey, siblings_in_memory};
+use katana_surveyio::format_registry;
 
 use crate::canvas::{
     Canvas, Color, Font, FontMetrics, FontSize, PdfCanvas, PdfDocument, Pen, PointF, RectF,
@@ -53,31 +53,9 @@ pub fn survey_size(project: &SurveyProject) -> usize {
 
 /// The SurveyJobReader the window gives cad: the job's stored bytes read again with the reader
 /// its format names, its sibling files served from memory - the folder they came from is not
-/// needed, nor looked at.
-pub fn stored_job_reader() -> SurveyJobReader {
-    Box::new(|job: &SurveyJob| -> Result<SurveyProject> {
-        let files: Vec<SiblingFile> = job
-            .sibling_files
-            .iter()
-            .map(|file| SiblingFile {
-                name: file.name.clone(),
-                bytes: file.bytes.clone(),
-            })
-            .collect();
-        let options = ReadOptions {
-            siblings: Some(siblings_in_memory(files)),
-            ..ReadOptions::default()
-        };
-        let read = read_survey(
-            format_registry(),
-            &job.format_id,
-            &job.source_bytes,
-            &job.source_file_name,
-            &options,
-        )?;
-        Ok(read.project)
-    })
-}
+/// needed, nor looked at. The app's, which the SURVEY EXCLUDE, INCLUDE and READJUST lines read
+/// through: one reading of a job's bytes.
+pub use katana_app::survey_job_verbs::stored_job_reader;
 
 /// A SurveyJobReader that answers for `job_id` with `project` - read once already, off the
 /// interface thread - and for any other job reads the stored bytes (stored_job_reader). A job's

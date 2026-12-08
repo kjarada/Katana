@@ -12,6 +12,7 @@ use katana_survey::data_model::{
     ControlComponent, ControlConstraint, ControlPoint, ObservationPrecision, SurveyProject,
     distance_sigma, to_string,
 };
+use katana_survey::observation_ids::ObservationId;
 use katana_survey::reduction::{ComputedPoint, ReductionContext};
 use katana_survey::reduction_report::{ComputationMethod, CorrectionKind, ReductionReport};
 use katana_survey::reduction_settings::{
@@ -84,6 +85,7 @@ fn everything_changed() -> ReductionSettings {
         outlier_significance: 0.0005,
         auto_reject_outliers: true,
         max_iterations: 40,
+        excluded_observations: vec![ObservationId::new(2, 7), ObservationId::new(0, 1)],
     }
 }
 
@@ -401,6 +403,58 @@ mod reduction_settings {
         assert_eq!(control[0].point, ControlPoint::fixed3d("CP1"));
         assert_eq!(control[0].origin, ControlOrigin::File);
         assert_eq!(control[1].point.point_id, "BM2");
+    }
+
+    // The defaults leave nothing out and write no line for it, so every job
+    // saved before the key existed is the same text; with ids it is one line,
+    // "observations.exclude=2.7,0.1", which reads back to the same ids in the
+    // same order.
+    #[test]
+    fn excluded_observations_are_one_line_written_only_when_there_are_some() {
+        let default_text = serialise_reduction_settings(&ReductionSettings::default());
+        assert!(!default_text.contains("observations.exclude"));
+        let settings = ReductionSettings {
+            excluded_observations: vec![ObservationId::new(2, 7), ObservationId::new(0, 1)],
+            ..Default::default()
+        };
+        let text = serialise_reduction_settings(&settings);
+        assert!(text.ends_with("\nobservations.exclude=2.7,0.1\n"), "{text}");
+        assert_eq!(parsed(&text), settings);
+        // An empty value is no exclusion: how SET clears them.
+        assert!(
+            parsed("katana-reduction-settings=1\nobservations.exclude=\n")
+                .excluded_observations
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_exclusion_that_is_no_id_or_names_one_twice_is_refused() {
+        for (value, code) in [
+            ("2", ErrorCode::ParseFailure),
+            ("2.7,", ErrorCode::ParseFailure),
+            ("a.b", ErrorCode::ParseFailure),
+            ("1.0", ErrorCode::ParseFailure),
+            ("-1.2", ErrorCode::ParseFailure),
+            ("1.2.3", ErrorCode::ParseFailure),
+            ("1.2, 1.3", ErrorCode::ParseFailure),
+            ("1.2,1.2", ErrorCode::InvalidArgument),
+        ] {
+            let refused = parse_reduction_settings(
+                &format!("katana-reduction-settings=1\nobservations.exclude={value}\n"),
+                None,
+            )
+            .expect_err(value);
+            assert_eq!(refused.code, code, "{value}: {}", refused.describe());
+        }
+        let zero = ReductionSettings {
+            excluded_observations: vec![ObservationId::new(1, 0)],
+            ..Default::default()
+        };
+        assert_eq!(
+            validate_reduction_settings(&zero).expect_err("no observation 0").code,
+            ErrorCode::InvalidArgument
+        );
     }
 }
 

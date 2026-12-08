@@ -538,8 +538,8 @@ impl Executor {
         {
             return true;
         }
-        // SURVEY READ and SURVEY IMPORT: the session's verb, so every front end reads and imports
-        // a field file by one function and replies alike.
+        // SURVEY READ, IMPORT, EXPORT and a survey job's verbs: the session's, so every front end
+        // reads, imports and re-adjusts by one function and replies alike.
         if is_survey_line(line) {
             match run_survey_line(&mut self.document, line) {
                 Ok(reply) => self.log_message(&reply, false),

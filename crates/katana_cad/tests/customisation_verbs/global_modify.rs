@@ -9,7 +9,8 @@ use std::sync::Arc;
 use katana_cad::global_modify::{match_entities, matches_pattern, plan_global_modify};
 use katana_cad::{
     CommandInterpreter, Document, EntityModify, GlobalModify, GlobalModifyPlan, LayerModify,
-    LayerOverrides, ModifyFilter, ModifyScope, ScopeKind, StyleModify, SymbolModify,
+    LayerOverrides, ModifyFilter, ModifyScope, PropertyCondition, ScopeKind, StyleModify,
+    SymbolModify,
 };
 use katana_commands::{
     CommandPtr, EntityAttributes, create_layer, create_line, create_point, create_style,
@@ -272,6 +273,14 @@ fn no_filter() -> ModifyFilter {
     ModifyFilter::default()
 }
 
+// One property condition, as a PROP= word says it: a key, a value pattern, or both.
+fn condition(key: Option<&str>, value: Option<&str>) -> PropertyCondition {
+    PropertyCondition {
+        key: key.map(String::from),
+        value: value.map(String::from),
+    }
+}
+
 // ---- patterns --------------------------------------------------------------------------------
 
 mod global_modify_pattern {
@@ -417,18 +426,17 @@ mod global_modify_test {
         );
 
         let tree_codes = ModifyFilter {
-            property: Some(String::from("code")),
-            property_value: Some(String::from("TREE*")),
+            properties: vec![condition(Some("code"), Some("TREE*"))],
             ..ModifyFilter::default()
         };
         assert_eq!(t.matched_by(&all, &tree_codes), [t.pa, t.pc]);
         let any_code = ModifyFilter {
-            property: Some(String::from("code")),
+            properties: vec![condition(Some("code"), None)],
             ..ModifyFilter::default()
         };
         assert_eq!(t.matched_by(&all, &any_code), [t.pa, t.pb, t.pc]);
         let any_pole = ModifyFilter {
-            property_value: Some(String::from("pole")),
+            properties: vec![condition(None, Some("pole"))],
             ..ModifyFilter::default()
         };
         assert_eq!(t.matched_by(&all, &any_pole), [t.pb]);
@@ -444,6 +452,81 @@ mod global_modify_test {
             ..ModifyFilter::default()
         };
         assert_eq!(t.matched_by(&all, &under_survey), [t.pc, t.ln, t.tx]);
+    }
+
+    #[test]
+    fn several_property_conditions_take_only_the_entities_that_meet_every_one() {
+        // On top of the fixture's codes, a string number on the three points:
+        //   pa code=TREE1 string=15,  pb code=POLE string=15,  pc code=TREE2 string=16
+        let mut t = GlobalModifyTest::new();
+        must(t.document.execute(set_entity_property(
+            vec![t.pa, t.pb],
+            "string",
+            text_value("15"),
+        )));
+        must(t.document.execute(set_entity_property(
+            vec![t.pc],
+            "string",
+            text_value("16"),
+        )));
+        let all = scope_of(ScopeKind::Drawing);
+        let both = |conditions: Vec<PropertyCondition>| ModifyFilter {
+            properties: conditions,
+            ..ModifyFilter::default()
+        };
+
+        // Each alone takes two; together only the one meeting both.
+        let string_15 = condition(Some("string"), Some("15"));
+        let trees = condition(Some("code"), Some("TREE*"));
+        assert_eq!(t.matched_by(&all, &both(vec![string_15.clone()])), [t.pa, t.pb]);
+        assert_eq!(t.matched_by(&all, &both(vec![trees.clone()])), [t.pa, t.pc]);
+        assert_eq!(
+            t.matched_by(&all, &both(vec![string_15.clone(), trees.clone()])),
+            [t.pa]
+        );
+        // In either order.
+        assert_eq!(
+            t.matched_by(&all, &both(vec![trees, string_15.clone()])),
+            [t.pa]
+        );
+        // A key alone with a pattern: string 15 and carrying a code at all is pa and pb.
+        assert_eq!(
+            t.matched_by(
+                &all,
+                &both(vec![string_15, condition(Some("code"), None)])
+            ),
+            [t.pa, t.pb]
+        );
+        // Two values any property holds: TREE* and 16 are both held by pc alone.
+        assert_eq!(
+            t.matched_by(
+                &all,
+                &both(vec![condition(None, Some("TREE*")), condition(None, Some("16"))])
+            ),
+            [t.pc]
+        );
+        // One key twice: a code that is TREE* and ends in 2 is TREE2, pc's.
+        assert_eq!(
+            t.matched_by(
+                &all,
+                &both(vec![
+                    condition(Some("code"), Some("TREE*")),
+                    condition(Some("code"), Some("*2")),
+                ])
+            ),
+            [t.pc]
+        );
+        // Conditions no entity meets together take nothing: string 16 is pc's, POLE is pb's.
+        assert!(
+            t.matched_by(
+                &all,
+                &both(vec![
+                    condition(Some("string"), Some("16")),
+                    condition(Some("code"), Some("POLE")),
+                ])
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -648,8 +731,7 @@ mod global_modify_test {
         // layers are recoloured and reweighted; "roads" is not.
         let mut t = GlobalModifyTest::new();
         let trees = ModifyFilter {
-            property: Some(String::from("code")),
-            property_value: Some(String::from("TREE*")),
+            properties: vec![condition(Some("code"), Some("TREE*"))],
             ..ModifyFilter::default()
         };
         let change = GlobalModify {

@@ -844,7 +844,8 @@ What is drawn is taken by the same "Apply to" and "Only those that match"
 controls as Format > Global Modify - the selection, what a view shows (only
 what is on screen, or its layers anywhere), the checked layers with or
 without their sublayers, or the whole drawing; then types, layer and style
-patterns, colour, a property and its value, text, drawn only - and they write
+patterns, colour, properties and their values (a row each, every one to
+hold), text, drawn only - and they write
 the scope words into the line: `UTILITY REPORT VIEW 3 WHERE
 PROP=utility.type:water`. Draw, Report, Verify, Clearance and Check read
 either source - for Draw, what is drawn is the survey's or an import's

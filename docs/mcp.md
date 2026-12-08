@@ -19,10 +19,10 @@ It is the session `katana_cli` runs (`crates/katana_app/src/session.rs`), served
 client instead of typed. Every tool that changes anything is a shape over the
 command line's verbs, so there is one implementation of each, pinned by the
 `cli.*` tests, and Claude can do nothing that a person at `katana_cli` could
-not. Every change is one undoable command, as it is when typed. (Five tools
+not. Every change is one undoable command, as it is when typed. (Six tools
 run no line and change nothing: `katana_status`, `katana_customisation`,
-`katana_road_objects` and `katana_leaders` read the Document for what no reply
-holds as structure, and
+`katana_road_objects`, `katana_leaders` and `katana_survey_job` read the
+Document for what no reply holds as structure, and
 `katana_check_update` asks whether a newer Katana has been released -
 "Updates", below.)
 
@@ -86,6 +86,7 @@ lot at 1000,2000 and label its bearings" - and Claude chooses the commands.
 | `katana_customisation` | the session's customisation as structured data: `part` is `summary`, `codes`, `definitions` or `problems`, with `filter`, `name`, `offset` and `limit` ("The customisation", below) | nothing: read from the Document, through `cad` and the customisation format's own writer |
 | `katana_road_objects` | the drawing's road objects - barriers, guide posts, signs, light poles, culverts, walls, fences, line markings - as structured data: each definition as the drawing keeps it, the solids made of it (id, IFC class and predefined type, layer, material, triangles, whether closed, quantities) and the problems ("Road objects", below) | `scope` (`selection`, `drawing`, `area`, `layers`), `area`, `layers`, `only`, `where` - the shared scope and filter, as `katana_export` takes them; none: every object. Read from the Document by `katana_cad::road::road_object_verbs::road_objects_report`; placing and editing them is `katana_run_commands`' `ROADOBJECT` lines |
 | `katana_check_update` | whether a newer Katana has been released, and this copy's update status; read-only, and the one thing of the update system an agent has ("Updates", below) | no session line: the verbs' own `UPDATE CHECK` and `UPDATE STATUS` (`crates/katana_app/src/update_verbs.rs`), for the surface `UpdateSurface::Mcp` |
+| `katana_survey_job` | the drawing's survey jobs, a job's observations by id with what the reduction made of each, and its residuals, as structured data: `part` is `jobs`, `observations` (with `job`, and `setup` or `target`) or `residuals` (with `job`, and `worst`) ("Survey jobs", below) | nothing: read from the Document by `katana_app::survey_job_verbs::job_observations` and `katana_app::survey_job_verbs::job_residuals`, what `SURVEY OBSERVATIONS` and `SURVEY RESIDUALS` print; leaving one out is `katana_run_commands`' `SURVEY EXCLUDE` |
 
 Two tools were broken in every build with the GIS module until 2026-09-26,
 and are pinned now by `mcp_server::describe_entity_describes_the_entity_it_names` and
@@ -123,6 +124,12 @@ a read is no line in the session's history
 scope and filter under the names `katana_import` uses (`scope`, `area`,
 `scope_layers`, `only`, `scope_where`) and says how many leaders the scope took
 (`mcp_server::the_leaders_tool_takes_a_scope_and_filter_and_says_how_many_leaders_it_took`).
+Every condition of a scope's list - `scope_where` here, `where` on the tools
+that take a scope so - must hold, and `PROP=` may be in it more than once,
+each one more property condition, as on the command line (`docs/cad.md`,
+"Scope and filter"): `["PROP=string:15", "PROP=code:EU"]` takes what carries
+both, and the reply's record says `where="PROP=string:15 PROP=code:EU"`
+(`mcp_server::two_property_conditions_in_a_scope_take_only_what_meets_both`).
 Leader records from `katana_leaders` and `LEADER LIST JSON` may also include
 `landing_angle`, in radians, when a leader carries an explicit
 landing direction. Its absence retains the usual direction inferred from
@@ -136,8 +143,11 @@ what each leader would say and makes nothing; without `PREVIEW` it makes them
 in one step; `LABELSTYLE NEW name kind=point text="..."` keeps the template by
 name and `labelstyle=name` makes leaders that read it (`docs/annotation.md`,
 "Attribute leaders"). `spread=on` on `LEADER FOR`, or `LEADER SPREAD
-<scope>`, keeps the notes apart and names by `still=` the ones it could not
-clear, so an agent moves them (`LEADER SET id vertex=N at=x,y`);
+<scope>`, keeps the notes apart and off the drawing's words (texts,
+dimensions' figures, labels) and linework, names by `still=` the ones it
+could not clear of notes, words and leader lines, so an agent moves them
+(`LEADER SET id vertex=N at=x,y`), and counts by `online=` those left only
+across linework, with nowhere clear of it;
 `viewrotation=deg` measures them as a turned sheet's plan draws them
 ("Keeping notes apart").
 
@@ -529,6 +539,53 @@ offered; `area` says the same without one.
 `mcp_server::the_road_objects_tool_takes_the_shared_scope_and_filter_and_says_what_it_took`
 places a barrier and a sign and takes them by layer, by area, by filter on the
 drawing and by filter on the (empty) selection.
+
+## Survey jobs
+
+A survey job is a field file `SURVEY IMPORT` brought in, kept with its
+settings so it can be reduced again (`docs/survey.md`, "Leaving out an
+observation"). An agent reaches its observations through two doors, which
+say the same facts because one function computes them:
+
+- the lines, through `katana_run_commands`: `SURVEY JOBS`, `SURVEY
+  OBSERVATIONS <job> [SETUP <name>] [TARGET <point>]`, `SURVEY EXCLUDE <job>
+  <id> ... [HANDEDITS keep|overwrite|refuse]`, `SURVEY INCLUDE`, `SURVEY
+  READJUST <job> [SET <key>=<value> ...]` and `SURVEY RESIDUALS <job> [WORST
+  <n>]`, replying in records as at `katana_cli`; the tool's description names
+  them;
+- `katana_survey_job` (`crates/katana_app/src/mcp/survey_job.rs`), which reads
+  the Document and gives them as JSON: `part` `jobs` - each job's `id`,
+  `file`, `format`, `setups`, `observations`, `points`, `excluded`, `method`,
+  `layer`; `observations` with `job` - `setups` (the names), `observations`
+  (all of the file's), `excluded`, `listed` and `rows`, each with `id`
+  (`<setup>.<number>`), `setup`, `at`, `target`, `kind`, `values` (a list,
+  in `unit`), `face`, `pointing`, `record`, `excluded`, `state`, and `reason`,
+  `face_spread` and `residual` (`{residual, sigma, standardised, state}`)
+  where there are any; `residuals` with `job` - `kind` (`radiation`,
+  `traverse` or `network`), `method`, the totals, `adjustments`,
+  `face_pairs` (with `ratio`, the worst spread over its tolerance),
+  `misclosures`, `residuals` and `points`, each list worst first and cut to
+  `worst` when given.
+
+The members are the records' keys, so what an agent reads in the JSON it
+finds again in a reply. A tool and not only the lines because an agent
+choosing which reading to leave out wants the values as numbers and the
+spread beside each, not text to take apart; and a resource was not added
+beside it, as the customisation has one, because a job's listing takes
+arguments (which job, which setup) that a resource's address would have to
+carry. It reads only: the job's stored file is read again and reduced with its
+settings, as the Survey Jobs dialog's Preview does, and a read is no line in
+the session's history. Leaving an observation out changes the drawing and is
+an undo step, so it is a line.
+
+`mcp_server::an_agent_reads_a_jobs_observations_and_leaves_the_bad_one_out`
+imports `tests/surveyio/data/fld/exclusion.fld`, finds the face-right reading
+whose pair is 36" apart by its `face_spread`, leaves it out with `SURVEY
+EXCLUDE` and reads it back as excluded, and the radiation job's face pair with
+nothing left to check; `mcp_server::the_survey_job_tool_refuses_what_it_cannot_answer`
+holds the refusals - a part it has not, a job the drawing has not, a missing
+or a stray argument, `worst` below 1, a setup the job has not - and that the
+tool list names the tool and the command tool the lines.
 
 ## Geoprocessing tools
 

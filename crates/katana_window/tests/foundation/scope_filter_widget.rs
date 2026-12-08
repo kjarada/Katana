@@ -243,6 +243,11 @@ mod scope_filter_widget {
         }
     }
 
+    #[track_caller]
+    fn read<T>(result: Result<T>) -> T {
+        result.unwrap_or_else(|error| panic!("{}", error.describe()))
+    }
+
     #[test]
     fn every_control_carries_the_name_its_dialog_gives_it() {
         for prefix in ["globalModify", "utility"] {
@@ -279,6 +284,7 @@ mod scope_filter_widget {
                 "FilterColour",
                 "FilterProperty",
                 "FilterValue",
+                "FilterAddProperty",
                 "FilterText",
                 "DrawnOnly",
             ] {
@@ -652,6 +658,69 @@ mod scope_filter_widget {
         bench.type_text("gmFilterText", "");
         bench.type_text("gmView", "3D 1 (VIEW 2)");
         same(&bench, &[pa, pb, pc, ln, tx], "3D 1 anywhere");
+    }
+
+    // Several properties: each row a PROP= word of its own, and every one must hold. On the
+    // fixture's codes - pa TREE1, pb POLE, pc TREE2 - "coded TREE*" and "a code ending in 2" are
+    // pc alone.
+    #[test]
+    fn each_property_row_is_a_prop_word_of_its_own_and_every_one_must_hold() {
+        let mut bench = Bench::new();
+        let pc = bench.fixture.pc;
+        bench.press("gmScopeDrawing");
+        bench.type_text("gmFilterProperty", "code");
+        bench.type_text("gmFilterValue", "TREE*");
+        // Add puts an empty row under the first, which asks nothing until it is filled.
+        let added = bench.press("gmFilterAddProperty");
+        assert!(added > 0, "adding a row is an edit");
+        assert_eq!(words(&bench.widget), "DRAWING WHERE PROP=code:TREE*");
+        bench.type_text("gmFilterValue2", "*2");
+        assert_eq!(
+            words(&bench.widget),
+            "DRAWING WHERE PROP=code:TREE* PROP=:*2"
+        );
+        bench.type_text("gmFilterProperty2", "code");
+        let line = words(&bench.widget);
+        assert_eq!(line, "DRAWING WHERE PROP=code:TREE* PROP=code:*2");
+
+        // The controls and their words take the same: pc.
+        let scope = read(bench.widget.scope());
+        let filter = read(bench.widget.filter());
+        assert_eq!(
+            read(match_entities(&bench.fixture.document, &scope, &filter)),
+            [pc]
+        );
+        let tokens = read(CommandInterpreter::tokenize(&line));
+        let mut at = 0;
+        let parsed = read(parse_scope_words(&tokens, &mut at));
+        assert_eq!(at, tokens.len());
+        assert_eq!(parsed.filter, filter);
+        let by_words = read(match_scope(&bench.fixture.document, &parsed, None));
+        assert_eq!(by_words.matched, [pc]);
+
+        // A third row, then the second taken away: the third stands second, under that name.
+        bench.press("gmFilterAddProperty");
+        bench.type_text("gmFilterProperty3", "code");
+        bench.type_text("gmFilterValue3", "TREE1");
+        assert_eq!(
+            words(&bench.widget),
+            "DRAWING WHERE PROP=code:TREE* PROP=code:*2 PROP=code:TREE1"
+        );
+        let removed = bench.press("gmFilterRemoveProperty2");
+        assert!(removed > 0, "taking a row away is an edit");
+        assert_eq!(
+            words(&bench.widget),
+            "DRAWING WHERE PROP=code:TREE* PROP=code:TREE1"
+        );
+        assert_eq!(
+            bench
+                .harness
+                .control("gmFilterValue2")
+                .map(|control| control.value),
+            Some(String::from("TREE1"))
+        );
+        assert!(bench.harness.control("gmFilterProperty3").is_none());
+        assert!(bench.harness.control("gmFilterRemoveProperty3").is_none());
     }
 
     #[test]

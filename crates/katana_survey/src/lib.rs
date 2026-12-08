@@ -14,6 +14,7 @@ mod lsq_core;
 pub mod matrix;
 pub mod network;
 pub mod network_adjustment;
+pub mod observation_ids;
 pub mod reduction;
 mod reduction_adjust;
 mod reduction_engine;
@@ -53,6 +54,7 @@ pub use network_adjustment::{
     HorizontalAdjustmentResult, LevelAdjustmentResult, ResidualComponent, ResidualRecord,
     ResidualSource, TraverseStochasticModel,
 };
+pub use observation_ids::ObservationId;
 pub use reduction::{
     ComputedPoint, GridPosition, ReductionContext, ReductionOutcome, reduce_and_adjust,
 };

@@ -1401,6 +1401,21 @@ if(KATANA_TEST_WINDOW)
             "-DEXPECT=survey file=setup\\.fld format=opcode-field-file .*imported job=job-1 entities=4 layer=survey/points.*Entities: 4 "
             "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/survey_verb_headless.png"
             -P "${PROJECT_SOURCE_DIR}/tools/check_screenshot.cmake")
+    # Survey > Survey Jobs' Observations view on the hand-built exclusion.fld
+    # (tests/cli/CMakeLists.txt works it by hand beside
+    # cli.survey_exclude_leaves_an_observation_out_as_one_undo_step): 1.7 is
+    # 101's face-right reading, 36" off its pair. Chosen, ticked Exclude and
+    # applied, the dialog hands the executor the SURVEY EXCLUDE line - the
+    # command log shows it as typed - which re-adjusts the job and moves 101 to
+    # 1050,5000; the view then lists 1.7 as excluded.
+    add_test(NAME qt_survey_jobs_dialog_excludes_an_observation_headless
+        COMMAND ${CMAKE_COMMAND}
+            "-DAPP=${KATANA_PROGRAM_katana}"
+            "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/no_such_project"
+            "-DDRIVE=>SURVEY IMPORT \"${_survey_data}/fld/exclusion.fld\"|@surveyJobs|!showObservations|observations=1.7|excludeObservation=on|!applyExclusions|?observations|>LIST|?commandLog"
+            "-DEXPECT=readjusted job=job-1 excluded=1 moved=1 .*1\\.7 \\| CP1 \\| 101 \\| horizontal direction \\|[^\r\n]*\\| excluded \\|.*at 1050,5000.*commandLog: .*> SURVEY EXCLUDE job-1 1\\.7 HANDEDITS keep"
+            "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/survey_jobs_exclude_headless.png"
+            -P "${PROJECT_SOURCE_DIR}/tools/check_screenshot.cmake")
     # The wizard in a window that HAS survey codes: the hand-written fixture
     # tests/data/field_codes/test_field_codes, named as the built-in of the
     # run through the seam, and the RTK job gnss.fld - the pair
@@ -3364,6 +3379,7 @@ if(KATANA_TEST_WINDOW)
                          qt_survey_converter_headless qt_survey_import_headless
                          qt_the_import_wizards_options_note_names_the_customise_line_headless
                          qt_survey_verb_headless
+                         qt_survey_jobs_dialog_excludes_an_observation_headless
                          qt_survey_import_uncertain_headless
                          qt_survey_import_role_boxes_swap_headless
                          qt_survey_export_round_trip_headless

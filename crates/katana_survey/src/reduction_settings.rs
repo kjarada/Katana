@@ -30,6 +30,7 @@ use crate::data_model::{
     ControlComponent, ControlConstraint, ControlPoint, ObservationPrecision, SurveyProject,
     SurveyText,
 };
+use crate::observation_ids::ObservationId;
 
 // ---- Constants a person may override ---------------------------------------------
 
@@ -264,6 +265,12 @@ pub struct ReductionSettings {
     pub auto_reject_outliers: bool,
     /// Gauss-Newton iterations.
     pub max_iterations: usize,
+    /// The observations the person has left out, by id (observation_ids): the
+    /// reduction never sees them, and its report lists each as excluded by the
+    /// person - apart from what it rejected itself. In the order given; no id
+    /// twice. An id the file does not have leaves nothing out, and the
+    /// reduction says so.
+    pub excluded_observations: Vec<ObservationId>,
 }
 
 impl Default for ReductionSettings {
@@ -295,6 +302,7 @@ impl Default for ReductionSettings {
             outlier_significance: 0.001,
             auto_reject_outliers: false,
             max_iterations: 25,
+            excluded_observations: Vec::new(),
         }
     }
 }
@@ -319,12 +327,24 @@ impl Default for ReductionSettings {
 // Versioning: REDUCTION_SETTINGS_VERSION is bumped when a key changes meaning.
 // A new key does NOT need a bump: a key missing from older text keeps its
 // default. Text from a NEWER version is refused, never half read.
+//
+// `observations.exclude` (the person's left-out observations, a comma list of
+// ids "1.7,2.3") is written only when there is one, as `control` is written
+// only for a held point: settings without exclusions are the text they always
+// were, byte for byte, and a job saved before the key existed reads as one
+// with nothing left out. The version was NOT bumped for it: an older Katana
+// refuses text of a newer version outright, which would refuse the whole
+// project holding the job (project_store reads every job's settings on open),
+// where skipping a key it does not know - with the warning its parser gives -
+// only re-reduces that job with the observation back in (docs/survey.md,
+// "Leaving out an observation").
 
 pub const REDUCTION_SETTINGS_VERSION: i32 = 1;
 
 const HEADER_KEY: &str = "katana-reduction-settings";
 const CONTROL_KEY: &str = "control";
 const MAX_ITERATIONS_KEY: &str = "iterations.max";
+const EXCLUDE_KEY: &str = "observations.exclude";
 
 // ---- Enum names ------------------------------------------------------------------
 //
@@ -827,7 +847,8 @@ impl SurveyText for ControlOrigin {
 /// sigmas and tolerances; a refraction coefficient in [-1, 1]; a confidence
 /// level and outlier significance in (0, 1); at least one iteration; control
 /// point ids non-empty and unique, and every Weighted component with a
-/// sigma > 0. InvalidArgument naming the setting, in words a surveyor uses.
+/// sigma > 0; no observation excluded twice. InvalidArgument naming the
+/// setting, in words a surveyor uses.
 pub fn validate_reduction_settings(settings: &ReductionSettings) -> Status {
     let finite = |value: f64| value.is_finite();
     let positive = |value: f64| value.is_finite() && value > 0.0;
@@ -946,6 +967,19 @@ pub fn validate_reduction_settings(settings: &ReductionSettings) -> Status {
             }
         }
     }
+    let mut excluded = BTreeSet::new();
+    for id in &settings.excluded_observations {
+        if id.number == 0 {
+            return Err(invalid_setting(format!(
+                "observation {id} is no observation: they are numbered from 1 in each setup"
+            )));
+        }
+        if !excluded.insert(*id) {
+            return Err(invalid_setting(format!(
+                "observation {id} is excluded twice"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -993,7 +1027,30 @@ pub fn serialise_reduction_settings(settings: &ReductionSettings) -> String {
         text.push_str(&control_line(selection));
         text.push('\n');
     }
+    if !copy.excluded_observations.is_empty() {
+        let ids: Vec<String> = copy
+            .excluded_observations
+            .iter()
+            .map(|id| format!("{id}"))
+            .collect();
+        text.push_str(EXCLUDE_KEY);
+        text.push('=');
+        text.push_str(&ids.join(","));
+        text.push('\n');
+    }
     text
+}
+
+// The ids of an `observations.exclude` line, or the piece that is not one. An
+// empty value is no exclusion, so `SET observations.exclude=` clears them.
+fn parse_excluded(value: &str) -> std::result::Result<Vec<ObservationId>, String> {
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    value
+        .split(',')
+        .map(|piece| ObservationId::parse(piece).ok_or_else(|| String::from(piece)))
+        .collect()
 }
 
 /// ParseFailure naming the line for a malformed line or value; Unsupported for
@@ -1111,6 +1168,21 @@ pub fn parse_reduction_settings(
                 ));
             };
             settings.max_iterations = count;
+        }
+        if key == EXCLUDE_KEY {
+            known = true;
+            settings.excluded_observations = match parse_excluded(value) {
+                Ok(ids) => ids,
+                Err(piece) => {
+                    return Err(parse_error(
+                        line_number,
+                        format!(
+                            "'{piece}' is not an observation id: an id is <setup>.<number>, \
+                             such as 2.7, as SURVEY OBSERVATIONS lists them"
+                        ),
+                    ));
+                }
+            };
         }
         if !known && let Some(warnings) = warnings.as_deref_mut() {
             warnings.push(format!(

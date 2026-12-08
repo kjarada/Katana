@@ -13,8 +13,8 @@ use katana_cad::scope_verbs::{
     resolve_scope, scope_record, scope_view_of, type_tally,
 };
 use katana_cad::{
-    CommandInterpreter, Document, LayerOverrides, ModifyFilter, ScopeSource, ScopeView,
-    ScopeViewFn, ScopeViewProvider, ScopeWords, ViewKind, ViewSet,
+    CommandInterpreter, Document, LayerOverrides, ModifyFilter, PropertyCondition, ScopeSource,
+    ScopeView, ScopeViewFn, ScopeViewProvider, ScopeWords, ViewKind, ViewSet,
 };
 use katana_commands::{
     EntityAttributes, create_layer, create_line, create_point, create_text, set_entity_property,
@@ -78,6 +78,14 @@ fn on_layer(layer: &str) -> EntityAttributes {
 
 fn red() -> Color {
     Color::new(255, 0, 0, 255)
+}
+
+// One property condition, as a PROP= word says it: a key, a value pattern, or both.
+fn condition(key: Option<&str>, value: Option<&str>) -> PropertyCondition {
+    PropertyCondition {
+        key: key.map(String::from),
+        value: value.map(String::from),
+    }
 }
 
 // The drawing:
@@ -244,8 +252,7 @@ mod scope_words_parse {
         assert_eq!(filter.layers, ["survey/*", "roads"]);
         assert_eq!(filter.style.as_deref(), Some("Kerb"));
         assert_eq!(filter.colour, Some(Some(red())));
-        assert_eq!(filter.property.as_deref(), Some("code"));
-        assert_eq!(filter.property_value.as_deref(), Some("TREE*"));
+        assert_eq!(filter.properties, [condition(Some("code"), Some("TREE*"))]);
         assert_eq!(filter.text.as_deref(), Some("CH 1*"));
         assert!(filter.drawn_only);
         assert_eq!(rest, "MINCOVER 0.6");
@@ -254,8 +261,7 @@ mod scope_words_parse {
         // is "carries it"; a second WHERE reads on into the same filter.
         let (by_layer, rest) = parsed_with_rest("WHERE color=bylayer PROP=code where TYPE=text");
         assert_eq!(by_layer.filter.colour, Some(None));
-        assert_eq!(by_layer.filter.property.as_deref(), Some("code"));
-        assert!(by_layer.filter.property_value.is_none());
+        assert_eq!(by_layer.filter.properties, [condition(Some("code"), None)]);
         assert_eq!(by_layer.filter.types, BTreeSet::from([EntityType::Text]));
         assert_eq!(rest, "");
     }
@@ -322,15 +328,14 @@ mod scope_words_parse {
 
     #[test]
     fn a_condition_given_twice_is_refused_rather_than_the_first_dropped_unseen() {
-        // A filter holds one property condition: "PROP=string:15 PROP=code:EU" was read as
-        // PROP=code:EU alone, and took every EU point rather than those of string 15.
+        // A filter holds one layer list, style, colour and text: a second used to replace the
+        // first unseen, and so took more than was asked for.
         for line in [
-            "DRAWING WHERE PROP=string:15 PROP=code:EU",
-            "DRAWING WHERE PROP=:EU WHERE PROP=code",
             "DRAWING WHERE LAYER=a LAYER=b",
             "DRAWING WHERE STYLE=Kerb STYLE=ByLayer",
             "DRAWING WHERE COLOUR=#FF0000 COLOR=ByLayer",
             "DRAWING WHERE TEXT=a TEXT=b",
+            "DRAWING WHERE TEXT=a WHERE TEXT=b",
         ] {
             let refused = refusal(line);
             assert_eq!(refused.code, ErrorCode::ParseFailure, "{line}");
@@ -347,6 +352,51 @@ mod scope_words_parse {
             BTreeSet::from([EntityType::Point, EntityType::Line])
         );
         assert!(types.filter.drawn_only);
+    }
+
+    #[test]
+    fn every_prop_condition_is_kept_in_order_and_written_back_one_word_each() {
+        // "PROP=string:15 PROP=code:EU" is the points of string 15 coded EU. It was once read as
+        // PROP=code:EU alone, taking every EU point, and then refused; now it is both.
+        let both = parsed("DRAWING WHERE PROP=string:15 PROP=code:EU");
+        assert_eq!(
+            both.filter.properties,
+            [
+                condition(Some("string"), Some("15")),
+                condition(Some("code"), Some("EU")),
+            ]
+        );
+        // Each form of PROP=, across a second WHERE, in the order given.
+        let forms = parsed("WHERE PROP=:EU WHERE PROP=code PROP=string:");
+        assert_eq!(
+            forms.filter.properties,
+            [
+                condition(None, Some("EU")),
+                condition(Some("code"), None),
+                condition(Some("string"), Some("")),
+            ]
+        );
+        // Written back one PROP= a condition, in their order, and read back as the same filter.
+        let line = ok(format_scope_words(&both));
+        assert_eq!(line, "DRAWING WHERE PROP=string:15 PROP=code:EU");
+        assert_eq!(parsed(&line).filter, both.filter);
+        let line = ok(format_scope_words(&forms));
+        assert_eq!(line, "SELECTION WHERE PROP=:EU PROP=code PROP=string:");
+        assert_eq!(parsed(&line).filter, forms.filter);
+        // A condition a line cannot say is refused even when it is not the first.
+        let colon_second = ScopeWords {
+            filter: ModifyFilter {
+                properties: vec![
+                    condition(Some("code"), Some("EU")),
+                    condition(Some("addr:street"), None),
+                ],
+                ..ModifyFilter::default()
+            },
+            ..ScopeWords::default()
+        };
+        let refused = err(format_scope_words(&colon_second));
+        assert_eq!(refused.code, ErrorCode::InvalidArgument);
+        assert_eq!(refused.context, "addr:street");
     }
 
     #[test]
@@ -389,8 +439,7 @@ mod scope_words_parse {
                 layers: strings(&["survey/*"]),
                 style: Some(String::new()),
                 colour: Some(None),
-                property: Some(String::from("utility.line")),
-                property_value: Some(String::from("W 1")),
+                properties: vec![condition(Some("utility.line"), Some("W 1"))],
                 text: Some(String::from("CH 100")),
                 drawn_only: true,
             },
@@ -411,8 +460,7 @@ mod scope_words_parse {
         assert_eq!(back.filter.layers, layers.filter.layers);
         assert_eq!(back.filter.style, layers.filter.style);
         assert_eq!(back.filter.colour, layers.filter.colour);
-        assert_eq!(back.filter.property, layers.filter.property);
-        assert_eq!(back.filter.property_value, layers.filter.property_value);
+        assert_eq!(back.filter.properties, layers.filter.properties);
         assert_eq!(back.filter.text, layers.filter.text);
         assert_eq!(back.filter.drawn_only, layers.filter.drawn_only);
 
@@ -480,7 +528,7 @@ mod scope_words_parse {
         let colon = ScopeWords {
             source: ScopeSource::Drawing,
             filter: ModifyFilter {
-                property: Some(String::from("addr:street")),
+                properties: vec![condition(Some("addr:street"), None)],
                 ..ModifyFilter::default()
             },
             ..ScopeWords::default()
@@ -490,8 +538,7 @@ mod scope_words_parse {
         assert_eq!(colon_line.context, "addr:street");
         let empty_name = ScopeWords {
             filter: ModifyFilter {
-                property: Some(String::new()),
-                property_value: Some(String::from("x")),
+                properties: vec![condition(Some(""), Some("x"))],
                 ..ModifyFilter::default()
             },
             ..ScopeWords::default()
@@ -504,7 +551,7 @@ mod scope_words_parse {
         // A value with no property is a value of any property: PROP=:pat.
         let value_alone = ScopeWords {
             filter: ModifyFilter {
-                property_value: Some(String::from("TREE*")),
+                properties: vec![condition(None, Some("TREE*"))],
                 ..ModifyFilter::default()
             },
             ..ScopeWords::default()
@@ -512,8 +559,7 @@ mod scope_words_parse {
         let line = ok(format_scope_words(&value_alone));
         assert_eq!(line, "SELECTION WHERE PROP=:TREE*");
         let value_back = parsed(&line);
-        assert!(value_back.filter.property.is_none());
-        assert_eq!(value_back.filter.property_value.as_deref(), Some("TREE*"));
+        assert_eq!(value_back.filter.properties, [condition(None, Some("TREE*"))]);
     }
 }
 
@@ -550,6 +596,16 @@ mod scope_verbs_test {
             [t.pb]
         );
         assert_eq!(t.matched("DRAWING WHERE \"TEXT=CH *\"", None), [t.tx]);
+        // Every PROP= must hold: coded TREE* (pa, pc) and ending in 2 (pc) is pc alone.
+        assert_eq!(
+            t.matched("DRAWING WHERE PROP=code:TREE* PROP=code:*2", None),
+            [t.pc]
+        );
+        // A key alone and a value any property holds: carrying a code, and any value P*, is pb.
+        assert_eq!(
+            t.matched("DRAWING WHERE PROP=code PROP=:P*", None),
+            [t.pb]
+        );
 
         // AREA is what a view hiding nothing of its own shows: an entity switched
         // off is in no view's window.
@@ -790,6 +846,11 @@ mod scope_verbs_test {
         assert_eq!(
             t.record("DRAWING WHERE \"TEXT=CH *\" DRAWN", None),
             "scope=drawing where=\"TEXT=CH * DRAWN\" matched=1"
+        );
+        // Each property condition is a word of its own in where=.
+        assert_eq!(
+            t.record("DRAWING WHERE PROP=code:TREE* PROP=code:*2", None),
+            "scope=drawing where=\"PROP=code:TREE* PROP=code:*2\" matched=1"
         );
         let answer = |_: Option<u32>| -> Result<ScopeView> {
             Ok(ScopeView {

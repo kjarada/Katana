@@ -381,10 +381,11 @@ pub fn optional_bool(arguments: &Json, name: &str, fallback: bool) -> Result<boo
 /// tool's JSON: `kind` selection, drawing, area (with `area` [x0, y0, x1, y1])
 /// or layers (with `layers` ["a", "b"] and `only`), and `conditions` (the
 /// C++'s `where`) a list of conditions ["TYPE=polyline", "PROP=owner:Smith*"]
-/// (null for none). VIEW is the window's and is refused. A refusal naming what
-/// is wrong. The ONE reading of a scope in JSON: katana_gdal_run's sources,
-/// katana_gis_query, katana_import and katana_export all say a scope through
-/// it.
+/// (null for none), every one of which must hold - two PROP= are two property
+/// conditions, as on the command line. VIEW is the window's and is refused. A
+/// refusal naming what is wrong. The ONE reading of a scope in JSON:
+/// katana_gdal_run's sources, katana_gis_query, katana_import and
+/// katana_export all say a scope through it.
 pub fn scope_words_of(
     kind: &str,
     area: &Json,

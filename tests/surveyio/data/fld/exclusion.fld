@@ -1,0 +1,12 @@
+{Version 6.0}
+100		degrees	metres	millibars	celsius
+// Field File Version 6
+// Job name     : exclusion
+29		Hand-built: one face-right circle reading 36 seconds off its pair
+02				CP1			1000.000	5000.000	20.000
+02				CP2			1000.000	5100.000	20.000
+03				CP1			1.500
+05		1.500
+04				CP2			0.00000000	90.00000000	100.000
+07		EB	01	101			90.00000000	90.00000000	50.000
+07		EB	01	101			270.01000000	270.00000000	50.000

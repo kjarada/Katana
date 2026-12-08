@@ -64,8 +64,9 @@ use katana_cad::selection::{pick_entity, pick_in_box};
 use katana_cad::snapping::{SnapMode, SnapModes, snap};
 use katana_cad::terrain::surface_plan::SurfaceProblem;
 use katana_cad::tool_feedback::FeedbackRole;
-use katana_cad::view_set::ViewState;
+use katana_cad::view_set::{ViewSet, ViewState};
 use katana_cad::view_transform::{DEFAULT_GRID_PIXELS, ViewTransform, grid_spacing};
+use katana_cad::viewport_layout::ViewKind;
 use katana_cad::{
     BoxSelectionMode, Document, DocumentParts, LayerOverrides, ListenerHandle, PlotSettings,
     SelectionFilter, SelectionSet, SnapRequest, SnapResult,
@@ -78,7 +79,7 @@ use katana_entity::entity::to_string;
 use katana_entity::{DimensionStyle, Entity, EntityId, Geometry, LeaderContext};
 use katana_geometry::{Box2, Point2};
 use katana_interop::ReferenceData;
-use katana_math::numerics::tolerance;
+use katana_math::numerics::{RAD_TO_DEG, tolerance};
 
 use crate::canvas::{
     Brush, Canvas, Color, Elide, FillRule, Font, FontSize, FontWeight, HAlign, Image, IntRect, Pen,
@@ -639,6 +640,32 @@ fn to_screen_through(plan: &ViewTransform, world: Point2) -> PointF {
 
 fn to_world_through(plan: &ViewTransform, screen: PointF) -> Point2 {
     plan.screen_to_world(Point2::new(screen.x, screen.y))
+}
+
+/// The frame plan view `state` is painted through: its transform and its own hidden layers, not
+/// turned - a plan view on screen is drawn north up (a sheet's viewport is what turns, in the
+/// sheet painter). One place, so the turn a view paints with and the turn a dialog writes for it
+/// (plan_view_turn_degrees) cannot disagree.
+pub fn plan_frame_of(state: &ViewState) -> PlanFrame<'_> {
+    PlanFrame {
+        transform: state.plan,
+        layers: Some(&state.layers),
+        hidden_references: Some(&state.hidden_references),
+        ..PlanFrame::default()
+    }
+}
+
+/// The turn plan view `state` is read in, in degrees as VIEW LIST gives a sheet's plan its
+/// rotation= and LEADER SPREAD's viewrotation= takes it: its frame's sheet_horizontal (minus the
+/// frame's rotation). 0 while a view on screen is drawn north up.
+pub fn plan_view_turn_degrees(state: &ViewState) -> f64 {
+    plan_frame_of(state).sheet_horizontal() * RAD_TO_DEG
+}
+
+/// The turn of the plan view the VIEW scope takes - the plan view last in use, as scope_view_of
+/// answers VIEW - in plan_view_turn_degrees' sense; 0 with no plan view open.
+pub fn active_plan_turn_degrees(views: &ViewSet) -> f64 {
+    views.most_recent(ViewKind::Plan).map_or(0.0, plan_view_turn_degrees)
 }
 
 /// What the snap marker is drawn from.
@@ -2747,12 +2774,7 @@ impl PlanView {
         let document = cx.document();
         let state: &ViewState = state;
         let view_rect = RectF::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
-        let frame = PlanFrame {
-            transform: state.plan,
-            layers: Some(&state.layers),
-            hidden_references: Some(&state.hidden_references),
-            ..PlanFrame::default()
-        };
+        let frame = plan_frame_of(state);
         let options = self.screen_options(document, state);
 
         // The drawing, through the one plan painter the plot uses too, into an image kept until
@@ -3157,12 +3179,7 @@ impl PlanView {
     ) -> Image {
         let mut image = Image::new(width, height);
         image.fill(background);
-        let mut frame = PlanFrame {
-            transform: state.plan,
-            layers: Some(&state.layers),
-            hidden_references: Some(&state.hidden_references),
-            ..PlanFrame::default()
-        };
+        let mut frame = plan_frame_of(state);
         // As a plot draws on paper, at the image's own millimetre: the paper colour rule needs
         // the plot's settings, the defaults of which are a colour plot with white pens printing
         // black.

@@ -88,37 +88,71 @@ fn overlapping_notes(s: &Session, ids: &[EntityId]) -> usize {
     overlapping_notes_read(s, ids, 0.0)
 }
 
+// The axis-aligned box of leader `id`'s note as it is drawn at the drawing's scale for a view
+// whose sheet's horizontal is the model direction `horizontal`.
+fn note_box(s: &Session, id: EntityId, horizontal: f64) -> Box2 {
+    let drawing = build_leader_level(
+        s.document.model(),
+        &s.leader(id),
+        s.document.annotation_scale(),
+        &estimated_measure(),
+        &leader_context(&s.document),
+        horizontal,
+    );
+    let mut extent = Box2::default();
+    for corner in drawing.text_boxes.iter().flatten() {
+        extent.expand(*corner);
+    }
+    extent
+}
+
+// Whether two boxes overlap by more than touching.
+fn boxes_overlap(a: &Box2, b: &Box2) -> bool {
+    a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+}
+
 // As overlapping_notes, the notes drawn for a view whose sheet's horizontal is the model
 // direction `horizontal` (a turn of a quarter keeps their boxes square to the axes, so the box
 // test stays exact).
 fn overlapping_notes_read(s: &Session, ids: &[EntityId], horizontal: f64) -> usize {
-    let boxes: Vec<Box2> = ids
-        .iter()
-        .map(|&id| {
-            let drawing = build_leader_level(
-                s.document.model(),
-                &s.leader(id),
-                s.document.annotation_scale(),
-                &estimated_measure(),
-                &leader_context(&s.document),
-                horizontal,
-            );
-            let mut extent = Box2::default();
-            for corner in drawing.text_boxes.iter().flatten() {
-                extent.expand(*corner);
-            }
-            extent
-        })
-        .collect();
+    let boxes: Vec<Box2> = ids.iter().map(|&id| note_box(s, id, horizontal)).collect();
     let mut pairs = 0;
     for (at, a) in boxes.iter().enumerate() {
         for b in &boxes[at + 1..] {
-            if a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y {
+            if boxes_overlap(a, b) {
                 pairs += 1;
             }
         }
     }
     pairs
+}
+
+// Whether the segment a-b crosses the box (either end inside, or an edge crossed): what a note
+// lying across a line is, worked out apart from LEADER SPREAD's own polygon test.
+fn segment_meets_box(a: Point2, b: Point2, area: &Box2) -> bool {
+    let inside = |p: Point2| {
+        area.min.x < p.x && p.x < area.max.x && area.min.y < p.y && p.y < area.max.y
+    };
+    if inside(a) || inside(b) {
+        return true;
+    }
+    // Clipped against the box's slabs (Liang-Barsky): any length left inside is a crossing.
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for (start, run, low, high) in [
+        (a.x, b.x - a.x, area.min.x, area.max.x),
+        (a.y, b.y - a.y, area.min.y, area.max.y),
+    ] {
+        if run == 0.0 {
+            if start <= low || high <= start {
+                return false;
+            }
+            continue;
+        }
+        let (t0, t1) = ((low - start) / run, (high - start) / run);
+        enter = enter.max(t0.min(t1));
+        leave = leave.min(t0.max(t1));
+    }
+    enter < leave
 }
 
 // The ids of the "id=N ..." lines of a LEADER LIST reply, in the order given.
@@ -1022,6 +1056,171 @@ mod leader_scope {
         });
         assert!(counted > 0, "{again}");
         assert_eq!(named as u64, counted, "{again}");
+    }
+
+    // The note of `LEADER 0,0 10,0 text=NOTE` at the default 1:1000, worked out by hand from
+    // leader_draw's rules: 2.5 mm text is 2.5 m; the landing runs 2.5 m right from (10, 0) to
+    // (12.5, 0) and the note starts half a height (1.25 m) beyond it, at (13.75, 0), set
+    // middle-left; "NOTE" is 4 x 0.6 x 2.5 = 6 m wide. So its box is x 13.75 to 19.75, y -1.25 to
+    // 1.25. The first place clear of what lies on it is the ring's second, the note's own
+    // direction turned 22.5 degrees at its own 10 m: the vertex at (10 cos 22.5, 10 sin 22.5) =
+    // (9.2388, 3.8268), whose note's box runs from y 2.577 up - 2.19 grown by the millimetre's
+    // gap, clear of anything below y 1.74 grown.
+    fn turned_once(pivot: Point2) -> Point2 {
+        let angle = 22.5_f64.to_radians();
+        Point2::new(pivot.x + 10.0 * angle.cos(), pivot.y + 10.0 * angle.sin())
+    }
+
+    fn near(a: Point2, b: Point2) -> bool {
+        (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_note_on_a_text_or_a_label_is_moved_off_it_like_a_note_on_a_note() {
+        let mut s = Session::default();
+        s.run("LABELSTYLE DEFAULTS");
+        // A text 1 m high at (15, -0.5), bottom-left: "WORDS" is 5 x 0.6 x 1 = 3 m long, so its
+        // box is x 15 to 18, y -0.5 to 0.5 - inside the note's (x 13.75 to 19.75, y +-1.25).
+        s.run("TEXT 15,-0.5 1 \"WORDS\"");
+        let text = Box2::new(pt(15.0, -0.5), pt(18.0, 0.5));
+        let on_text = made(&mut s, "LEADER 0,0 10,0 text=NOTE");
+        // A label pinned (at=) middle-centre at (16.75, 99), 2.5 m high: "LOT" is 4.5 m long,
+        // so its box is about x 14.5 to 19, y 97.75 to 100.25 - on the note of the leader 100 m
+        // up (y 98.75 to 101.25). Pinned at y 100 its laid-out box rose past the turned note's
+        // grown edge (y 101.58), a third of a metre above the estimate; a metre lower leaves the
+        // placement nowhere near that edge. Its point is 29 m below, out of every note's way.
+        let lot = point(&mut s, pt(16.75, 70.0), "0", PropertyMap::new());
+        s.run(&format!("SELECT {lot}"));
+        s.run("PROP SET point P1");
+        s.run(&format!("LABEL {lot} style=\"Point Number\""));
+        let label = s.last();
+        s.run(&format!("LABEL SET {label} at=16.75,99 text=LOT"));
+        let words = Box2::new(pt(14.5, 97.75), pt(19.0, 100.25));
+        let on_label = made(&mut s, "LEADER 0,100 10,100 text=NOTE");
+        assert!(boxes_overlap(&note_box(&s, on_text, 0.0), &text), "the premise");
+        assert!(boxes_overlap(&note_box(&s, on_label, 0.0), &words), "the premise");
+
+        let reply = s.run(&format!("LEADER SPREAD {on_text} {on_label}"));
+        // Both moved, and nothing is left on words or across lines.
+        assert!(
+            reply.contains("spread leaders=2 moved=2 overlapping=0 onnotes=0 online=0 gap=1"),
+            "{reply}"
+        );
+        assert!(!boxes_overlap(&note_box(&s, on_text, 0.0), &text));
+        assert!(!boxes_overlap(&note_box(&s, on_label, 0.0), &words));
+        assert!(near(hang(&s, on_text), turned_once(pt(0.0, 0.0))), "{reply}");
+        assert!(near(hang(&s, on_label), turned_once(pt(0.0, 100.0))), "{reply}");
+    }
+
+    #[test]
+    fn a_note_across_a_line_is_moved_off_it_where_there_is_room() {
+        let mut s = Session::default();
+        // A line up through the note's box (x 13.75 to 19.75, y +-1.25) at x 16, from y -3 to
+        // 1.5: below the note's place turned 22.5 degrees, whose box starts at y 2.577.
+        s.run("LINE 16,-3 16,1.5");
+        let id = made(&mut s, "LEADER 0,0 10,0 text=NOTE");
+        assert!(
+            segment_meets_box(pt(16.0, -3.0), pt(16.0, 1.5), &note_box(&s, id, 0.0)),
+            "the premise"
+        );
+        let steps = s.steps();
+        let reply = s.run(&format!("LEADER SPREAD {id}"));
+        assert!(
+            reply.contains("moved=1 overlapping=0 onnotes=0 online=0"),
+            "{reply}"
+        );
+        assert_eq!(s.steps(), steps + 1);
+        assert!(near(hang(&s, id), turned_once(pt(0.0, 0.0))), "{reply}");
+        assert!(!segment_meets_box(
+            pt(16.0, -3.0),
+            pt(16.0, 1.5),
+            &note_box(&s, id, 0.0)
+        ));
+    }
+
+    #[test]
+    fn a_note_with_linework_everywhere_stays_put_and_is_counted_online_not_overlapping() {
+        let mut s = Session::default();
+        // Level lines 2 m apart from y -130 to 130, x -140 to 140: every place the search tries
+        // (out to 12 times the note's 10 m, 120 m, plus the note's 8.75 m of landing and words)
+        // lies on them, and a 2.5 m high level note always has one through it.
+        for k in -65..=65 {
+            let y = 2 * k;
+            s.run(&format!("LINE -140,{y} 140,{y}"));
+        }
+        let id = made(&mut s, "LEADER 0,0 10,0 text=NOTE");
+        assert!(
+            segment_meets_box(pt(-140.0, 0.0), pt(140.0, 0.0), &note_box(&s, id, 0.0)),
+            "the premise"
+        );
+        let steps = s.steps();
+        let reply = s.run(&format!("LEADER SPREAD {id}"));
+        // Clear of words and leader lines where it is, it has nowhere clear of the lines either:
+        // it stays exactly where it was, no step is made, and it is counted apart from overlapping.
+        assert!(
+            reply.contains("spread leaders=1 moved=0 overlapping=0 onnotes=0 online=1 gap=1"),
+            "{reply}"
+        );
+        assert!(!reply.contains("still="), "{reply}");
+        assert_eq!(s.steps(), steps, "nothing moved, no step");
+        assert_eq!(hang(&s, id), pt(10.0, 0.0));
+
+        // LEADER FOR says the same of the leader it makes: a point at the first leader's tip gets
+        // a note 10 mm (10 m) out at 45 degrees, at (7.07, 7.07), its box x 10.82 to 15.32 and y
+        // 5.82 to 8.32 - across the lines at y 6 and 8, and clear of the first leader's note
+        // (below y 1.25) and line (along y 0).
+        let pit = point(&mut s, pt(0.0, 0.0), "0", PropertyMap::new());
+        let made_reply = s.run(&format!("LEADER FOR {pit} text=PIT spread=on"));
+        assert!(
+            made_reply.contains(" moved=0 overlapping=0 onnotes=0 online=1"),
+            "{made_reply}"
+        );
+    }
+
+    #[test]
+    fn notes_among_words_and_lines_spread_the_same_way_every_time() {
+        let mut s = Session::default();
+        for k in 0..5 {
+            point(
+                &mut s,
+                pt(f64::from(k) * 0.5, 0.0),
+                "0",
+                real("invert", 10.0 + f64::from(k)),
+            );
+        }
+        // Crowded notes 10 mm up and right of their pits, with a text and two lines among them
+        // (which LEADER FOR skips: they have no invert to say).
+        s.run("TEXT 9,6 1 \"KERB\"");
+        s.run("LINE -20,12 40,12");
+        s.run("LINE 14,-20 14,30");
+        s.run("LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\"");
+        let made = s.document.last_created_entities();
+        assert_eq!(made.len(), 5);
+        let hangs = |s: &Session| -> Vec<Point2> { made.iter().map(|&id| hang(s, id)).collect() };
+        let first = s.run("LEADER SPREAD DRAWING");
+        assert!(!first.contains(" moved=0 "), "the premise: some move: {first}");
+        let spread = hangs(&s);
+        s.run("UNDO");
+        let second = s.run("LEADER SPREAD DRAWING");
+        assert_eq!(second, first);
+        assert_eq!(hangs(&s), spread);
+        // And the edit worked out again from the same drawing is the same edit.
+        let again = |s: &Session| {
+            spread_leaders(
+                s.document.model(),
+                made.clone(),
+                s.document.annotation_scale(),
+                &estimated_measure(),
+                &leader_context(&s.document),
+                DEFAULT_GAP_MM,
+                0.0,
+            )
+            .unwrap_or_else(|error| panic!("{}", error.describe()))
+        };
+        s.run("UNDO");
+        let (one, two) = (again(&s), again(&s));
+        assert_eq!(one.count, two.count);
+        assert_eq!(one.still, two.still);
     }
 
     #[test]

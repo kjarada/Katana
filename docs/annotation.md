@@ -522,7 +522,17 @@ level so (`LabelLayoutOptions::horizontal`). A leader with its own landing
 angle keeps it, as an imported drafting leader asks. Spreading measures
 notes the same way when told the view's turn: `viewrotation=deg` on `LEADER
 SPREAD` and `LEADER FOR`, the `rotation` a `VIEW LIST` gives for the sheet's
-plan (`rotation=-60.068488` on the field file's strips), taken as is. **Rejected:** a text angle stored on the leader, which a person would
+plan (`rotation=-60.068488` on the field file's strips), taken as is. The
+Leaders manager writes it for the plan view in use
+(`viewport_widget::active_plan_turn_degrees`, the plan view the `VIEW` scope
+takes): its frame's `PlanFrame::sheet_horizontal` - minus the frame's
+rotation, since the frame turns the drawing that much counter-clockwise on
+the device, which is what the painter gives labels and leaders and, for a
+sheet's viewport whose frame is turned by minus its rotation, the
+viewport's own `rotation=` - in degrees, and nothing when it is 0, so a
+view that is not turned writes the line it always did. A plan view on
+screen is drawn north up today, so the window's lines carry none until a
+view can be turned. **Rejected:** a text angle stored on the leader, which a person would
 have to set again whenever the sheet's view turned, and which is wrong in
 every other view of the drawing. The DXF export, which has no view, writes
 the note level in the model.
@@ -892,45 +902,92 @@ direction and distance from its tip - written over one another, which
 spread=on|<gap mm>`** keep notes apart (`crates/katana_cad/src/annotation/leader_spread.rs`,
 `spread_notes`, shared by both). The leaders are taken in order; a note
 already clear of the notes and leader lines placed before it - and of every
-leader not being spread, which does not move - stays; one that is not has
+leader not being spread, which does not move - and of the drawing's words
+and linework stays; one that is not has
 its note end tried on a ring around the vertex before it, sixteen directions
 starting with its own, at 1 to 12 times its own distance (eight directions
 out to 4 times left 22 of a field file's 50 service notes overlapping at
 1:500, in the clusters at the corridor's ends), and takes the first
-place where its note meets no note and no leader line and its line crosses
-no note. With none clear it takes the place that meets the fewest, a note
-lying on a note weighing more than any number of lines through notes (a
-hidden word is worse than a line to follow past), and is
-counted. The tip never moves, so what a note reads is what it read. One undo
+place where its note meets no note, no word, no leader line and no
+linework, and its line crosses no note. With none clear it takes the place
+that meets the least, in tiers: a note lying on a note or on words weighs
+more than any number of lines through notes (a hidden word is worse than a
+line to follow past), and either more than a note across linework (which a
+reader reads through); among places alike it keeps the first, its own
+place first of all, so a note with nowhere better stays exactly where it
+was. The tip never moves, so what a note reads is what it read. One undo
 step; nothing moved is no step. Reply: `spread leaders=5 moved=3
-overlapping=1 onnotes=0 gap=1 still=12`, led by the scope's record;
+overlapping=1 onnotes=0 online=2 gap=1 still=12`, led by the scope's record;
 `overlapping=` is never hidden, `onnotes=` says how many of those still lie
-on another's note (the rest only have a leader line through one, which a
-reader follows past), and `still=` names them, by id, for a person (the
-Arrange tab's report shows them) or an agent to move by hand. On the field
+on another's note or on words (the rest only have a leader line through one,
+which a reader follows past), and `still=` names them, by id, for a person
+(the Arrange tab's report shows them) or an agent to move by hand.
+`online=` counts the notes clear of every note, word and leader line but
+left across linework, with nowhere clear of it within the ring: not
+overlapping, and not named, since a reader reads them. On the field
 file's services - boxed one-line notes for the 39 runs of 2 m or more, at
 1:250, spread for the strips' plans turned -60.07 degrees - 26 of the 39
 moved, none left on another's note (`onnotes=0`), and 11 with a leader line
-through another's box, all in the junction where some 30 services meet. A note is measured as the leader draws it at the annotation scale,
+through another's box, all in the junction where some 30 services meet
+(measured before words and linework were obstacles). A note is measured as the leader draws it at the annotation scale,
 with the command line's estimated text measure; `gap=` (paper mm, 1 by
 default: more than the estimate is off by on the window's fonts at 2.5 mm
 text) is the clearance. `spread=` on `LEADER FOR` spreads the leaders it
-makes, in its one step, against each other and the drawing's leaders, and
-its reply adds `moved=` and `overlapping=`; `spread=0` is apart with no gap,
-not off.
+makes, in its one step, against each other, the drawing's leaders and its
+words and linework, and its reply adds `moved=`, `overlapping=`, `onnotes=`
+and `online=`; `spread=0` is apart with no gap, not off.
+
+What is in a note's way besides leaders, every drawn entity's
+(`is_drawn`, no view's hidden layers, as `LABEL LAYOUT` judges it), gathered
+once a spread:
+
+* **Words:** a text's boxes as `text_layout` lays it out, a dimension's
+  figures (`label_layout::dimension_text_box`, the box the label placer keeps
+  out of), and each label's text where `LABEL LAYOUT` puts it - laid out
+  with `label_keep_out` at the annotation scale, read level in the same view
+  as the notes - grown by the gap as a note is.
+* **Linework:** the segments of lines, polylines, arcs, circles, curves and
+  splines (`label_layout::append_linework`), a dimension's extension and
+  dimension lines, and a label's leader and ticks, up to
+  `label_layout::KEEP_OUT_LIMIT` segments, the bound the plan painter and
+  `LABEL LAYOUT` keep to.
+
+Both are bucketed in the label placer's grid (10 mm of paper a cell), so a
+note is tested against what is near it, not every segment of a drawing of
+tens of thousands; the grid is an ordered map and a note's words are
+counted once each, so the answer does not depend on any order but the
+leaders', and nothing runs in parallel.
 
 Decisions: greedy and in id order, so a drawing spreads the same way every
 time and each note's move can be said; **rejected**, a global optimiser,
 which moves notes nobody asked to move and could not say why each went
 where it did. Notes are kept off leader lines as well as off notes: a note
-across another leader's line reads as belonging to it. Labels and
-linework are not obstacles yet ("Not yet").
+across another leader's line reads as belonging to it. Only a note is
+tested against words and linework, never its leader line: the line must
+reach its own target, which is often a word or a line itself (a label's
+point, the pipe it names), so a line through words is not counted;
+**rejected**, testing the line too, which would count every leader pointing
+at a text or into a hatched area as overlapping. Linework under a note is
+the lightest tier and a yes or no per note, not a count of segments: a
+curve chorded into sixteen segments is one line to a reader, and a count
+would send a note far out for crossing one segment fewer.
+**Rejected**, an `avoid=leaders|words|all` option: linework never makes a
+note count as overlapping and never moves it to another place across
+linework, only to one clear of everything, and words hidden are never
+wanted - so the option would only switch off moves a reader is better for,
+at the cost of a control on all three surfaces; `UNDO` takes back a spread
+that went too far. The labels are laid out with the notes where they were
+before the spread (their keep-out), and the notes are then kept off them;
+a label that moves when the view next lays them out can then meet a note
+it did not before ("Not yet").
 
 In the window: **Spread Overlapping Notes** (`leaderSpread`) on the Arrange
-tab, over what its Apply to controls take; **Keep the notes apart**
+tab, over what its Apply to controls take, its report `spread= moved=
+overlapping= onnotes= online=` and `still=` when any; **Keep the notes apart**
 (`leaderForSpread`, off) on For Selection; and on the Attribute Template tab
 (`leaderTemplateSpread`, on, since a template applied to many entities is
-where notes crowd).
+where notes crowd). Each line carries `viewrotation=` for the plan view in
+use when it is turned ("A note reads level on the sheet in a turned view").
 
 ### Arranging them
 
@@ -1057,7 +1114,7 @@ as a reply writes it (`katana_core::text::unescape_typed`, the sheet verbs' read
 | `LEADER FOR id... \| <scope>`, `BALLOON FOR` | `created leaders=4 ids=7,8,9,10 skipped=1` (led by `scope=... matched=N` over a scope) |
 | `LEADER FOR ... PREVIEW` | `preview leaders=2 skipped=1`, then `would target=7 type=Point says="IL 10.25"` or `skip target=9 type=Point why="..."` for each entity; nothing is made, no step |
 | `LEADER ATTRIBUTES id... \| <scope> [angle=deg]` | `attributes entities=3 read=3 offered=3 values=12`, then `value name=prop.invert entities=2 example=10.250` for each value a template can name |
-| `LEADER SPREAD id... \| <scope> [gap=mm] [viewrotation=deg]`, `LEADER FOR ... spread=on\|mm [viewrotation=deg]` | `spread leaders=5 moved=3 overlapping=1 onnotes=0 gap=1 still=12` (led by the scope's record; `onnotes=` how many of the overlapping still lie on a note, the rest only have a line through one; `still=` only when a note could not be cleared); FOR's `created leaders=5 ... moved=3 overlapping=0 onnotes=0` |
+| `LEADER SPREAD id... \| <scope> [gap=mm] [viewrotation=deg]`, `LEADER FOR ... spread=on\|mm [viewrotation=deg]` | `spread leaders=5 moved=3 overlapping=1 onnotes=0 online=2 gap=1 still=12` (led by the scope's record; notes kept off notes, leader lines, the drawing's words and its linework; `onnotes=` how many of the overlapping still lie on a note or words, the rest only have a line through one; `online=` how many, clear of those, are left across linework with nowhere clear of it; `still=` only when a note could not be cleared of notes, words and lines); FOR's `created leaders=5 ... moved=3 overlapping=0 onnotes=0 online=0` |
 | `LEADER ALIGN id... \| <scope> [x= spacing=mm]`, `BALLOON RENUMBER [<scope>] [start= order=id\|x\|y]` | `aligned leaders=3 x=22 spacing=4`, `balloons=3 renumbered=3` |
 
 `TS`, `LS`, `MT` and `LE` are aliases. `LABEL` of many entities, `AUTOLABEL
@@ -1531,10 +1588,10 @@ it skipped dimensions, and so does the archive exporter.
 | `crates/katana_geometry/tests/cases/alignment.rs` | (`StationOffset...`) the station and offset of a point on a straight alignment, a curve, outside a kink, beyond the ends, and undoing `point_at_station_offset` on spirals |
 | `tests/cli/geo/leaders.cmake` | `cli.a_surface_leader_says_how_far_a_point_is_above_the_ground`: a surface from the sample terrain, a point at RL 30, surface, cut/fill and level leaders and LIST; one on no surface failing the script |
 | `crates/katana_app/tests/mcp/mcp_server.rs` | `mcp_server::the_leaders_tool_gives_what_each_leader_says_and_the_presets`, and `mcp_server::the_leaders_tool_takes_a_scope_and_filter_and_says_how_many_leaders_it_took`: a layer, an area given alone, a filter, a scope that takes none giving none, a filter alone on the selection, and the refusals (ids with a scope, a layer that is not there, VIEW, an area that is not four numbers) |
-| `crates/katana_cad/tests/annotation_drawing_verbs/leader_scope.rs` | the leader verbs over the shared scope and filter, each value worked out by hand: LIST (a layer, an area, a filter, the selection, the window's view with its hidden layers), VALUES, SET, FREEZE, DETACH, PROP (two leaders on one pit set it once), ALIGN, FOR and BALLOON FOR and RENUMBER; ATTRIBUTES (every value across a scope, counted, an example) and FOR's PREVIEW (what each would say, nothing made, what Make then makes; a layer called preview); SPREAD (crowded notes apart, checked by a box test of its own, one step, a clear note not moved) and FOR's `spread=` (what it moved said; 200 notes on one point, more than the search has places for, the ones it could not clear named by id and every other clear; notes clear level in the model spread for the turned view they are read in, and `viewrotation=` the rotation a sheet's plan has); a scope that takes nothing is said and never means "all"; the refusals (ids with a scope, two scopes, a missing layer, VIEW headless, an edit of an empty selection); a WHERE key after WHERE is the condition; `SURFACE RENAME` rewriting the notes that read the surface in its one undo step (any case, steps and doubled braces kept, a locked layer or an unwritable name left and warned), `ALIGN DELETE`'s warning, `rename_leader_reads` for an alignment, `rename_template_fields`; the anchor words the dialog writes read back as the same place; and the JSON writer handed a byte that is not UTF-8 |
+| `crates/katana_cad/tests/annotation_drawing_verbs/leader_scope.rs` | the leader verbs over the shared scope and filter, each value worked out by hand: LIST (a layer, an area, a filter, the selection, the window's view with its hidden layers), VALUES, SET, FREEZE, DETACH, PROP (two leaders on one pit set it once), ALIGN, FOR and BALLOON FOR and RENUMBER; ATTRIBUTES (every value across a scope, counted, an example) and FOR's PREVIEW (what each would say, nothing made, what Make then makes; a layer called preview); SPREAD (crowded notes apart, checked by a box test of its own, one step, a clear note not moved) and FOR's `spread=` (what it moved said; 200 notes on one point, more than the search has places for, the ones it could not clear named by id and every other clear; notes clear level in the model spread for the turned view they are read in, and `viewrotation=` the rotation a sheet's plan has; a note on a text or a pinned label moved to the ring's first clear place, worked out by hand (`leader_scope::a_note_on_a_text_or_a_label_is_moved_off_it_like_a_note_on_a_note`), a note across a line moved off it where there is room, one with lines everywhere left exactly where it was, no step, and counted `online=` and not `overlapping=` by SPREAD and FOR, and notes among words and lines spread the same way again after an undo); a scope that takes nothing is said and never means "all"; the refusals (ids with a scope, two scopes, a missing layer, VIEW headless, an edit of an empty selection); a WHERE key after WHERE is the condition; `SURFACE RENAME` rewriting the notes that read the surface in its one undo step (any case, steps and doubled braces kept, a locked layer or an unwritable name left and warned), `ALIGN DELETE`'s warning, `rename_leader_reads` for an alignment, `rename_template_fields`; the anchor words the dialog writes read back as the same place; and the JSON writer handed a byte that is not UTF-8 |
 | `tests/cli/CMakeLists.txt` | `cli.leaders_take_a_scope_and_say_how_many_they_took`, `cli.leaders_named_by_id_and_by_scope_are_refused`, `cli.balloons_of_one_layer_are_numbered_again_by_scope`; `tests/cli/geo/leaders.cmake` adds `cli.renaming_a_surface_moves_its_leaders_and_removing_it_warns` |
 | `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor (inside an open `{=` as bare names, an expression built so), a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, the Attribute Template tab (attributes across the data, a template built with its buttons, previewed for each entity, saved as a label style, made into leaders that read it, saved again, its delete refused while read), each menu entry's tab |
-| `crates/katana_window/tests/annotation/leader_manager_lines.rs` | the Leaders manager hands lines to the executor and changes nothing itself: the options of a change written exactly (2.3456 not cut), a note's line break and backslash, a double quote refused with a sentence naming the field and nothing run, an untouched form running no line, no executor said, each button's line (SET of only what changed, FREEZE, DETACH, ATTACH along, PROP, FOR, BALLOON FOR, ALIGN, RENUMBER), the list and the For Selection and Arrange tabs taking a layer, a filter or the whole drawing from the shared controls, and the reply's report |
+| `crates/katana_window/tests/annotation/leader_manager_lines.rs` | the Leaders manager hands lines to the executor and changes nothing itself: the options of a change written exactly (2.3456 not cut), a note's line break and backslash, a double quote refused with a sentence naming the field and nothing run, an untouched form running no line, no executor said, each button's line (SET of only what changed, FREEZE, DETACH, ATTACH along, PROP, FOR, BALLOON FOR, ALIGN, RENUMBER), the list and the For Selection and Arrange tabs taking a layer, a filter or the whole drawing from the shared controls, the reply's report, and the turn of the plan view in use written as `viewrotation=` into Spread Overlapping Notes', For Selection's kept-apart and the Attribute Template's lines, and none when it is not turned (`leader_manager_lines::keeping_notes_apart_writes_the_turn_of_the_view_in_use_and_none_for_one_not_turned`) |
 | `crates/katana_dxf/tests/writer.rs` | paper-sized text at the scale, drawn annotation, labels with no room |
 | `crates/katana_window/tests/plan_painting/leader_preview.rs` | a smart leader painted as a preview or a grip drag with the drawing it reads says its note, a plain one and one whose target is gone are as they were |
 | `crates/katana_window/tests/annotation/annotation_ui.rs` | painting (a white style prints black, masks, paper height at every scale, the painter's label counts) and the managers and scale box driven by control name: named New, Apply of the changed keys, Insert Value, rules added, updated and switched, and Run, Preview and Clear of the chosen rules |
@@ -1546,15 +1603,20 @@ it skipped dimensions, and so does the archive exporter.
 
 ## Not yet
 
-* **Spreading notes knows only leaders.** `LEADER SPREAD` keeps notes off
-  notes and leader lines; labels, text and the linework a note sits on are
-  not yet obstacles, and a note is measured with the command line's
-  estimated text measure, not the painter's fonts (`gap=` covers the
-  difference at the usual sizes). The window's Spread Overlapping Notes
-  measures notes level in the model; it does not yet pass the active view's
-  rotation as `viewrotation=`, and notes spread for one sheet's turn are
-  measured for that one: a drawing plotted on plans turned two ways is
-  spread for one of them.
+* **Spreading notes is measured, not painted.** A note is measured with the
+  command line's estimated text measure, not the painter's fonts (`gap=`
+  covers the difference at the usual sizes). Notes spread for one sheet's
+  turn are measured for that one: a drawing plotted on plans turned two
+  ways is spread for one of them. The window writes `viewrotation=` for the
+  plan view in use, but a plan view on screen cannot yet be turned, so from
+  the window notes are spread level in the model; a sheet's turn is typed
+  (`VIEW LIST`'s `rotation=`). Labels are laid out once, with the notes
+  where they stood before the spread; laying them out again around the
+  spread notes, until neither moves, would settle a label the spread
+  displaced. A leader line is not kept off words or linework, only its note.
+  A note can be moved off linework only within the ring's reach (12 times
+  its own distance); in a drawing dense with lines it stays and is counted
+  `online=`.
 * **Feet.** A model unit is taken to be a metre (`katana_entity::annotation::annotation_model_size`); a
   drawing in feet would need the conversion to read the project's linear
   unit.

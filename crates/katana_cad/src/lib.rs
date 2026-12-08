@@ -286,7 +286,7 @@ pub use drawing::grips::{Grip, GripDrag, GripKind};
 pub use drawing::vertex_table::{VertexColumn, VertexRow};
 pub use global_modify::{
     EntityModify, GlobalModify, GlobalModifyPlan, LayerModify, ModifyFilter, ModifyScope,
-    ScopeKind, StyleModify, SymbolModify,
+    PropertyCondition, ScopeKind, StyleModify, SymbolModify,
 };
 pub use grading::{DaylightPoint, FeatureLine, Grading, GradingSide, GradingSlopes};
 pub use hatch_pattern_rows::HatchPatternRow;

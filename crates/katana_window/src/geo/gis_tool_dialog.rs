@@ -20,7 +20,8 @@
 //! controls (ScopeFilterWidget, CLAUDE.md section 1.1), named <d>Scope, <d>ScopeSelection,
 //! <d>ScopeView, <d>ScopeLayers, <d>ScopeDrawing, <d>View, <d>OnScreen, <d>Layers, <d>Sublayers,
 //! <d>Type<Point|Line|...>, <d>FilterLayer, <d>FilterStyle, <d>FilterColour, <d>FilterProperty,
-//! <d>FilterValue, <d>FilterText, <d>DrawnOnly.
+//! <d>FilterValue, <d>FilterAddProperty (and the property rows it adds), <d>FilterText,
+//! <d>DrawnOnly.
 //!
 //! Every dialog has, besides its own fields (each dialog's module lists them):
 //!

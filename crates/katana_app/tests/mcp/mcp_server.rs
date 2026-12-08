@@ -900,6 +900,54 @@ mod mcp_server {
         );
     }
 
+    // Two PROP= conditions in a scope's list are both kept, as two on the
+    // command line are: of three leaders, string 15 holds 1 and 2 and code EU
+    // holds 1 and 3, so both together are leader 1 alone. Once a second
+    // PROP= replaced the first, and the pair took 1 and 3.
+    #[test]
+    fn two_property_conditions_in_a_scope_take_only_what_meets_both() {
+        let mut client = Client::new();
+        client.initialize();
+        let made = client.run_lines(&[
+            "LEADER 0,0 5,5 text=A",
+            "LEADER 10,0 15,5 text=B",
+            "LEADER 20,0 25,5 text=C",
+            "SELECT NONE",
+            "SELECT 1",
+            "PROP SET string 15",
+            "PROP SET code EU",
+            "SELECT NONE",
+            "SELECT 2",
+            "PROP SET string 15",
+            "PROP SET code TREE",
+            "SELECT NONE",
+            "SELECT 3",
+            "PROP SET string 16",
+            "PROP SET code EU",
+            "SELECT NONE",
+        ]);
+        assert!(!is_error(&made), "{}", text_of(&made));
+        let ids_of = |reply: &Json| -> Vec<i64> {
+            reply["structuredContent"]["leaders"]
+                .iter()
+                .map(|leader| leader["id"].get::<i64>().expect("an id"))
+                .collect()
+        };
+        let both = client.call(
+            "katana_leaders",
+            object([
+                ("scope", Json::from("drawing")),
+                ("scope_where", strings(&["PROP=string:15", "PROP=code:EU"])),
+            ]),
+        );
+        assert!(!is_error(&both), "{}", text_of(&both));
+        assert_eq!(ids_of(&both), vec![1]);
+        assert_eq!(
+            both["structuredContent"]["scope"]["record"],
+            Json::from("scope=drawing where=\"PROP=string:15 PROP=code:EU\" matched=1")
+        );
+    }
+
     #[test]
     fn a_scripts_indented_note_runs_nothing() {
         // A line whose first non-blank is '#' is a note, as File > Run Script
@@ -4179,5 +4227,151 @@ mod mcp_server {
         );
         assert!(is_error(&refused));
         holds(&text_of(&refused), "R14 DWG (AC1014) is not written");
+    }
+
+    // An agent reads a job's observations as JSON, finds the face-right
+    // reading whose pair is 36" apart, leaves it out with the line, and reads
+    // the job again: tests/surveyio/data/fld/exclusion.fld, worked by hand in
+    // crates/katana_app/tests/file_verbs/survey_jobs.rs - 1.7 is 101's
+    // face-right direction, 270.01 deg, its pair's spread 0.01 deg =
+    // 1.7453292519943e-4 rad; left out, 101 is at E 1050, N 5000.
+    #[test]
+    fn an_agent_reads_a_jobs_observations_and_leaves_the_bad_one_out() {
+        let mut client = Client::new();
+        client.initialize();
+        let file = format!("{SURVEYIO_DATA}/fld/exclusion.fld");
+        let imported = client.run_line(&format!("SURVEY IMPORT \"{file}\""));
+        assert!(!is_error(&imported), "{}", text_of(&imported));
+
+        let jobs = client.call("katana_survey_job", object([("part", Json::from("jobs"))]));
+        assert!(!is_error(&jobs), "{}", text_of(&jobs));
+        let job = &jobs["structuredContent"]["jobs"][0];
+        assert_eq!(job["id"], Json::from("job-1"));
+        assert_eq!(job["setups"], Json::from(1));
+        assert_eq!(job["observations"], Json::from(9));
+        assert_eq!(job["excluded"], Json::from(0));
+
+        let listed = client.call(
+            "katana_survey_job",
+            object([
+                ("part", Json::from("observations")),
+                ("job", Json::from("job-1")),
+                ("target", Json::from("101")),
+            ]),
+        );
+        assert!(!is_error(&listed), "{}", text_of(&listed));
+        let content = &listed["structuredContent"];
+        assert_eq!(content["observations"], Json::from(9));
+        assert_eq!(content["listed"], Json::from(6));
+        let bad = &content["rows"][3];
+        assert_eq!(bad["id"], Json::from("1.7"));
+        assert_eq!(bad["kind"], Json::from("horizontal direction"));
+        assert_eq!(bad["face"], Json::from("right"));
+        assert_eq!(bad["excluded"], Json::from(false));
+        assert_eq!(bad["unit"], Json::from("rad"));
+        near(double_of(&bad["face_spread"]), 1.7453292519943e-4, 1e-12);
+        near(
+            double_of(&bad["values"][0]),
+            270.01 * std::f64::consts::PI / 180.0,
+            1e-12,
+        );
+
+        let excluded = client.run_line("SURVEY EXCLUDE job-1 1.7");
+        assert!(!is_error(&excluded), "{}", text_of(&excluded));
+        holds(
+            &text_of(&excluded),
+            "readjusted job=job-1 excluded=1 moved=1 created=0 removed=0",
+        );
+        let after = client.call(
+            "katana_survey_job",
+            object([
+                ("part", Json::from("observations")),
+                ("job", Json::from("job-1")),
+                ("target", Json::from("101")),
+            ]),
+        );
+        let bad = &after["structuredContent"]["rows"][3];
+        assert_eq!(bad["excluded"], Json::from(true));
+        assert_eq!(bad["state"], Json::from("excluded"));
+
+        let residuals = client.call(
+            "katana_survey_job",
+            object([
+                ("part", Json::from("residuals")),
+                ("job", Json::from("job-1")),
+            ]),
+        );
+        assert!(!is_error(&residuals), "{}", text_of(&residuals));
+        let content = &residuals["structuredContent"];
+        assert_eq!(content["kind"], Json::from("radiation"));
+        assert_eq!(content["face_pairs"][0]["horizontal"], Json::Null);
+        assert_eq!(content["face_pairs"][0]["within"], Json::from(true));
+    }
+
+    // What the tool refuses: a part it has not, a job the drawing has not, an
+    // argument the part does not take - each said, nothing read.
+    #[test]
+    fn the_survey_job_tool_refuses_what_it_cannot_answer() {
+        let mut client = Client::new();
+        client.initialize();
+        let file = format!("{SURVEYIO_DATA}/fld/exclusion.fld");
+        client.run_line(&format!("SURVEY IMPORT \"{file}\""));
+        for (arguments, words) in [
+            (
+                object([("part", Json::from("points"))]),
+                "\"part\" is jobs, observations or residuals",
+            ),
+            (
+                object([
+                    ("part", Json::from("observations")),
+                    ("job", Json::from("job-9")),
+                ]),
+                "no survey job job-9",
+            ),
+            (
+                object([("part", Json::from("observations"))]),
+                "\"job\" must be a non-empty string",
+            ),
+            (
+                object([
+                    ("part", Json::from("jobs")),
+                    ("job", Json::from("job-1")),
+                ]),
+                "\"job\" does not go with part \"jobs\"",
+            ),
+            (
+                object([
+                    ("part", Json::from("residuals")),
+                    ("job", Json::from("job-1")),
+                    ("worst", Json::from(0)),
+                ]),
+                "\"worst\" is a whole number of 1 or more",
+            ),
+            (
+                object([
+                    ("part", Json::from("observations")),
+                    ("job", Json::from("job-1")),
+                    ("setup", Json::from("XX")),
+                ]),
+                "has no setup XX",
+            ),
+        ] {
+            let refused = client.call("katana_survey_job", arguments);
+            assert!(is_error(&refused), "{words}");
+            holds(&text_of(&refused), words);
+        }
+        // The tool list names it, and the command tool names the job verbs.
+        let tools = tools_of(&mut client);
+        assert!(!named(&tools, "katana_survey_job").is_null());
+        let description = string_of(&named(&tools, "katana_run_commands")["description"]);
+        for words in [
+            "SURVEY OBSERVATIONS <job>",
+            "SURVEY EXCLUDE",
+            "[HANDEDITS keep|overwrite|refuse]",
+            "SURVEY RESIDUALS <job> [WORST n]",
+            "katana_survey_job",
+        ] {
+            assert!(description.contains(words), "{words}");
+        }
     }
 }

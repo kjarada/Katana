@@ -1142,7 +1142,7 @@ window's dialog (`docs/desktop.md`, "Global Modify"), the command line's
 | Part | Type | Says |
 |---|---|---|
 | Where | `ModifyScope` | the selection; what one view draws (its own hidden layers, and optionally only what overlaps its visible area); named layers, with or without their sublayers; or the whole drawing |
-| Which | `ModifyFilter` | types, layer and style patterns, the entity's own colour, a property and its value, a text's words, drawn only - `*` and `?` wildcards, case folded (`matches_pattern`) |
+| Which | `ModifyFilter` | types, layer and style patterns, the entity's own colour, property conditions (each a key, a value pattern or both; every one must hold), a text's words, drawn only - `*` and `?` wildcards, case folded (`matches_pattern`) |
 | What | `GlobalModify` | the entities' own attributes (`EntityModify`: layer, colour, style, shown, properties, text height, the symbol a point draws), the layers they sit on (`LayerModify`) and the styles they wear (`StyleModify`) |
 
 `plan_global_modify` turns them into ONE command (a `katana_commands::command_stack::Transaction`
@@ -1243,18 +1243,45 @@ The `WHERE` keys are Global Modify's filter: `TYPE=point,line`,
 `PROP=key[:pat]`, `TEXT=pat` and `DRAWN`, with `*` and `?` wildcards.
 `PROP=:pat` is a value any property holds, which Global Modify's controls
 say with the property left empty; before it had a form the utilities dialog
-refused a filter Global Modify applied. A filter holds one of each key but
-`TYPE` (a set) and `DRAWN`, so a second `LAYER=`, `STYLE=`, `COLOUR=`,
-`PROP=` or `TEXT=` is refused: until 2026-12-08 it replaced the first unseen,
-and `WHERE PROP=string:15 PROP=code:EU` took every `EU` point of a field file
-rather than those of string 15. Not done: conditions on two properties at
-once, which would make `ModifyFilter`'s property a list, with Global Modify's
-controls, its JSON form and `format_scope_words` following; until then, run
-the first condition's `SELECT`, then the second over `SELECTION`. After `WHERE`, a word holding `=` (or `DRAWN`) is a
+refused a filter Global Modify applied.
+
+**Several properties, all of which must hold.** `PROP=` may be given more
+than once, and an entity is taken only when it meets every one:
+`WHERE PROP=string:15 PROP=code:EU` is the points of string 15 that are
+coded `EU`. The filter holds them as a list
+(`ModifyFilter::properties`, each a `katana_cad::global_modify::PropertyCondition`
+of a key, a value pattern or both); `format_scope_words` writes one `PROP=`
+word a condition, in their order, and the window's shared filter controls
+have a row a condition (`docs/desktop.md`, "Global Modify"). AND, because
+every other part of a filter narrows what the scope took - a type, a layer
+pattern, a style, a colour, a text are each one more thing an entity must
+be - and a person adding a condition expects fewer entities, not more.
+**Rejected:** OR between `PROP=` words, a set as `TYPE=` is. Alternatives
+of one property are already one condition (`PROP=code:EU*`, or one run of
+`SELECT` per value), and the field's question is "this string AND this
+code", which OR cannot ask at all. `PROP=a:1,b:2` in one word was
+rejected too: a value pattern may hold a comma. The filter has no JSON
+form of its own to version: it is kept and sent as these words (a dialog's
+line, `katana_mcp`'s `where` list, a script), and a line of one `PROP=`
+reads as it always did.
+History: until 2026-12-08 a second `PROP=` replaced the first unseen, so
+`WHERE PROP=string:15 PROP=code:EU` took every `EU` point of a field file;
+then, the same day, it was refused; it is now both conditions.
+
+The other keys are one each but `TYPE` (a set) and `DRAWN`: a second
+`LAYER=` (which takes its list in one word), `STYLE=`, `COLOUR=` or `TEXT=`
+is refused, as a second replaced the first unseen until 2026-12-08. After `WHERE`, a word holding `=` (or `DRAWN`) is a
 condition and the first that is neither ends the filter, which is where a
 verb's own words begin (`SET`, `MINCOVER`, `SCHEMA` ...). A verb that also
 reads a file asks `katana_cad::scope_verbs::is_scope_word` of its first word: a scope word or
 `WHERE` is the drawing, anything else a path.
+
+Tested in `crates/katana_cad/tests/top_verbs/scope_verbs.rs`
+(`scope_words_parse::every_prop_condition_is_kept_in_order_and_written_back_one_word_each`,
+`scope_words_parse::a_condition_given_twice_is_refused_rather_than_the_first_dropped_unseen`),
+`global_modify_test::several_property_conditions_take_only_the_entities_that_meet_every_one`
+for the matching, worked by hand, and `cli.select_where_two_properties_takes_only_what_carries_both`
+through `katana_cli`.
 
 It is read in two steps, each tested alone
 (`crates/katana_cad/tests/top_verbs/scope_verbs.rs`):

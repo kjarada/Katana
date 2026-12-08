@@ -234,10 +234,12 @@ pub fn match_road_objects(
     let mut filter = resolved.filter.clone();
     // The keys are lower case words; a person types PROP=Kind as readily as
     // PROP=kind, and a key is exact in the shared condition.
-    if let Some(property) = &mut filter.property {
-        *property = String::from_utf8_lossy(&lowered(property.as_str())).into_owned();
+    for condition in &mut filter.properties {
+        if let Some(key) = &mut condition.key {
+            *key = String::from_utf8_lossy(&lowered(key.as_str())).into_owned();
+        }
     }
-    let reads_properties = filter.property.is_some() || filter.property_value.is_some();
+    let reads_properties = !filter.properties.is_empty();
     let hidden: &LayerOverrides = scope.view.as_deref().unwrap_or(&NO_LAYER_OVERRIDES);
     // The selection, ascending (SelectionSet keeps it ordered).
     let selected: Vec<EntityId> = if scope.kind == ScopeKind::Selection {

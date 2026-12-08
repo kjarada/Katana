@@ -13,3 +13,6 @@ mod ifc;
 mod survey;
 // SURVEY EXPORT, which has no C++ twin: it was added on 2026-11-19.
 mod survey_export;
+// The survey job verbs (SURVEY JOBS, OBSERVATIONS, EXCLUDE, INCLUDE, READJUST,
+// RESIDUALS), added on 2026-12-08.
+mod survey_jobs;

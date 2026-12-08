@@ -343,8 +343,9 @@ mod global_modify_dialog {
     fn every_filter_control_is_shown_and_live() {
         let bench = DialogFixture::new().dialog();
         let names = bench.dialog.scope_filter().control_names();
-        // A box a kind (katana_entity's ENTITY_TYPES), the six fields and Drawn only.
-        assert_eq!(names.len(), katana_entity::entity::ENTITY_TYPES.len() + 7);
+        // A box a kind (katana_entity's ENTITY_TYPES), the six fields, the Add that puts another
+        // property row under the first, and Drawn only.
+        assert_eq!(names.len(), katana_entity::entity::ENTITY_TYPES.len() + 8);
         for name in &names {
             assert!(!bench.hidden(name), "{name}");
             assert!(bench.enabled(name), "{name}");

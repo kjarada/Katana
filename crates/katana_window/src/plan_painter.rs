@@ -258,6 +258,19 @@ pub struct PlanFrame<'a> {
     pub hidden_references: Option<&'a BTreeSet<ReferenceId>>,
 }
 
+impl PlanFrame<'_> {
+    /// The model direction, in radians, of the device's horizontal - the sheet's, for a viewport
+    /// on one. The drawing is turned `rotation` counter-clockwise on the device, so a model
+    /// direction a shows at a + rotation and the device's x axis is the model's -rotation. What
+    /// labels and leaders are set level along (LabelLayoutOptions::horizontal,
+    /// build_leader_level); for a sheet's viewport, whose frame the sheet painter turns by minus
+    /// the viewport's rotation, that rotation itself - VIEW LIST's rotation=, which LEADER
+    /// SPREAD's viewrotation= takes.
+    pub fn sheet_horizontal(&self) -> f64 {
+        -self.rotation
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PlanMedium {
     #[default]
@@ -2302,7 +2315,7 @@ impl<'p> PlanPainter<'p> {
                 self.options.annotation_scale,
                 &measure,
                 self.leader_context(),
-                -self.frame.rotation,
+                self.frame.sheet_horizontal(),
             )),
             _ => None,
         };
@@ -2899,7 +2912,7 @@ impl<'p> PlanPainter<'p> {
                         self.options.annotation_scale,
                         &measure,
                         self.leader_context(),
-                        -self.frame.rotation,
+                        self.frame.sheet_horizontal(),
                     )
                     .extent,
                 ),
@@ -3031,7 +3044,7 @@ impl<'p> PlanPainter<'p> {
                     self.options.annotation_scale,
                     &self.annotation_fonts.measure(),
                     self.leader_context(),
-                    -self.frame.rotation,
+                    self.frame.sheet_horizontal(),
                 );
                 self.draw_annotation(&drawing);
             }
@@ -3372,7 +3385,7 @@ impl<'p> PlanPainter<'p> {
             visible: self.visible,
             linework: std::mem::take(&mut self.linework),
             avoid_collisions: self.options.avoid_label_collisions,
-            horizontal: -self.frame.rotation,
+            horizontal: self.frame.sheet_horizontal(),
         };
         let layout = layout_labels(model, &labels, &options);
         self.stats.labels_placed += layout.placed.len();

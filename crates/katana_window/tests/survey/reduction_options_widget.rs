@@ -228,6 +228,9 @@ mod reduction_options {
             outlier_significance: 0.0025,
             auto_reject_outliers: true,
             max_iterations: 40,
+            // No field shows these: the widget gives back what it was given, so the dialog's
+            // Edit Adjustment never drops the person's exclusions.
+            excluded_observations: vec![katana_survey::ObservationId::new(1, 7)],
         };
         assert!(validate_reduction_settings(&settings).is_ok());
 

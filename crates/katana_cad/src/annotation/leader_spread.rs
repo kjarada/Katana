@@ -1,17 +1,29 @@
 //! Leader notes kept apart (docs/annotation.md, "Keeping notes apart"): LEADER
 //! SPREAD and LEADER FOR's spread=on move the note end of each leader whose
-//! note would sit on another note or on another leader's line to the first
-//! clear place around it, its tip staying where it is.
+//! note would sit on another note, on another leader's line, on the
+//! drawing's words or across its linework to the first clear place around
+//! it, its tip staying where it is.
 //!
 //! The leaders are taken in order. One whose note is clear of the notes and
 //! leader lines placed before it - and of the leaders not being spread, which
-//! do not move - stays where it is; one that is not has its last vertex tried
-//! on a ring of places around the vertex before it, in sixteen directions
-//! starting with its own and at growing distances, and takes the first where
-//! its note and its line meet nothing; with none clear it takes the place
-//! that meets the fewest and is counted as still overlapping, said, never
-//! hidden. Greedy and in a fixed order, so the same drawing spreads the same
-//! way every time.
+//! do not move - and of the drawing's words and linework stays where it is;
+//! one that is not has its last vertex tried on a ring of places around the
+//! vertex before it, in sixteen directions starting with its own and at
+//! growing distances, and takes the first where its note and its line meet
+//! nothing; with none clear it takes the place that meets the least and is
+//! counted, said, never hidden. Greedy and in a fixed order, so the same
+//! drawing spreads the same way every time.
+//!
+//! What is met is weighed in tiers (Meeting): a note on a note or on the
+//! drawing's words (a text, a dimension's figures, a label where LABEL LAYOUT
+//! puts it) hides words and weighs most; then a note on a leader line or a
+//! leader line through a note, which a reader follows past; then, lightest,
+//! a note across linework - the drawn lines, arcs and curves - which a reader
+//! still reads through. A note left across linework only, with nowhere
+//! clear of everything, is not counted as overlapping but on its own
+//! (SpreadCount::on_linework). Only the note is tested against words and
+//! linework, never the leader line: the line must reach its own target, which
+//! is often a word or a line itself.
 //!
 //! A note is measured as the leader draws it (leader_draw::build_leader) at
 //! the annotation scale, with the estimated text measure the command line
@@ -27,12 +39,20 @@ use katana_core::error::make_error;
 use katana_core::text::format_exact_real;
 use katana_core::{Error, ErrorCode, Result};
 use katana_entity::annotation::annotation_model_size;
-use katana_entity::{EntityId, Geometry, LeaderContext, LeaderGeometry, Model};
-use katana_geometry::{Box2, Point2, Vec2};
+use katana_entity::{Entity, EntityId, Geometry, LeaderContext, LeaderGeometry, Model};
+use katana_geometry::{Box2, Point2, Segment2, Vec2};
 
 use crate::annotation::drawing::TextMeasure;
-use crate::annotation::label_layout::convex_overlap;
+use crate::annotation::label_layout::{
+    GRID_CELL_MILLIMETRES, Grid, KEEP_OUT_LIMIT, LabelLayoutOptions, append_linework, append_path,
+    convex_overlap, dimension_text_box, label_entities, label_keep_out, layout_labels,
+    segment_meets_convex,
+};
 use crate::annotation::leader_draw::build_leader_level;
+use crate::annotation::text_layout::layout_text_entity;
+use crate::dimension_draw::{build_dimension, resolve_dimension_style};
+use crate::layer_overrides::NO_LAYER_OVERRIDES;
+use crate::selection::is_drawn;
 
 /// The clearance between notes when none is asked for: a millimetre on
 /// paper, more than the estimated text measure is off by on the window's
@@ -165,7 +185,8 @@ pub struct SpreadRoom {
     /// The clearance between notes, in model units.
     pub gap: f64,
     /// The model direction of the sheet's horizontal in the view the notes
-    /// are read in (build_leader_level): a sheet's plan's rotation (the sheet
+    /// are read in (build_leader_level, and the labels laid out among them,
+    /// LabelLayoutOptions::horizontal): a sheet's plan's rotation (the sheet
     /// painter turns the view by minus it), 0 for a view that is not turned.
     pub horizontal: f64,
 }
@@ -196,25 +217,180 @@ fn placed_of(
     }
 }
 
-/// What the leader `candidate` meets of `placed`, by leader: how many of
-/// them its note lies on the note of, and how many more it otherwise meets -
-/// its note on their line, or its line on their note. Ordered so that a note
-/// on a note, which hides words, weighs more than any number of lines through
-/// notes, which a reader follows past.
+/// What the leader `candidate` meets of `placed` and of the drawing: how
+/// many notes and words its note lies on, how many leaders it otherwise
+/// meets - its note on their line, or its line on their note - and whether
+/// its note crosses linework. Ordered so that a note on a note or on words,
+/// which hides them, weighs more than any number of lines through notes,
+/// which a reader follows past, and either more than linework under a note,
+/// which a reader reads through.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Meeting {
     notes: usize,
     lines: usize,
+    linework: bool,
 }
 
 impl Meeting {
-    fn clear(self) -> bool {
+    /// Clear of every note, word and leader line, linework aside.
+    fn apart(self) -> bool {
         self.notes == 0 && self.lines == 0
+    }
+
+    fn clear(self) -> bool {
+        self.apart() && !self.linework
     }
 }
 
-fn conflicts(candidate: &Placed, placed: &[Placed]) -> Meeting {
-    let mut meeting = Meeting::default();
+/// What the drawing puts in a note's way besides leaders: its words - the
+/// text boxes of texts, of dimensions' figures and of labels where LABEL
+/// LAYOUT places them, grown by the gap as a placed note is - and its
+/// linework, each bucketed in a grid of the label placer's cell, so a note is
+/// tested against what is near it and not against every line of a drawing
+/// of tens of thousands.
+struct Obstacles {
+    words: Vec<Vec<Point2>>,
+    word_grid: Grid,
+    linework: Vec<Segment2>,
+    line_grid: Grid,
+}
+
+/// Every drawn entity's words and linework (is_drawn, no view's layer
+/// overrides: what LABEL LAYOUT keeps labels out of), leaders aside - they are
+/// spread_notes' own - up to KEEP_OUT_LIMIT segments.
+fn obstacles_of(
+    model: &Model,
+    scale: f64,
+    measure: &TextMeasure,
+    context: &LeaderContext,
+    room: SpreadRoom,
+) -> Obstacles {
+    let mut words: Vec<Vec<Point2>> = Vec::new();
+    let mut linework: Vec<Segment2> = Vec::new();
+    model.entities.for_each(|entity| {
+        if matches!(entity.geometry, Geometry::Label(_) | Geometry::Leader(_))
+            || !is_drawn(model, entity, &NO_LAYER_OVERRIDES)
+        {
+            return;
+        }
+        append_linework(&entity.geometry, &mut linework, KEEP_OUT_LIMIT);
+        match &entity.geometry {
+            Geometry::Text(text) => {
+                words.extend(layout_text_entity(model, text, scale, measure).text_boxes);
+            }
+            Geometry::Dimension(dimension) => {
+                let drawn =
+                    build_dimension(dimension, resolve_dimension_style(model, entity), scale);
+                for line in &drawn.extension_lines {
+                    append_path(&[line.start, line.end], false, &mut linework, KEEP_OUT_LIMIT);
+                }
+                if drawn.has_dimension_line {
+                    let line = drawn.dimension_line;
+                    append_path(&[line.start, line.end], false, &mut linework, KEEP_OUT_LIMIT);
+                }
+                for curve in &drawn.curves {
+                    append_path(curve, false, &mut linework, KEEP_OUT_LIMIT);
+                }
+                words.extend(dimension_text_box(&drawn).map(Vec::from));
+            }
+            _ => {}
+        }
+    });
+    // The labels where the command line's LABEL LAYOUT puts them (kept out of
+    // the drawing as it stands, these leaders' notes where they are now), read
+    // level in the same view as the notes.
+    let labels: Vec<&Entity> = label_entities(model)
+        .into_iter()
+        .filter(|entity| is_drawn(model, entity, &NO_LAYER_OVERRIDES))
+        .collect();
+    if !labels.is_empty() {
+        let options = LabelLayoutOptions {
+            scale,
+            measure: measure.clone(),
+            linework: label_keep_out(model, scale, measure, KEEP_OUT_LIMIT, context),
+            horizontal: room.horizontal,
+            ..LabelLayoutOptions::default()
+        };
+        let layout = layout_labels(model, &labels, &options);
+        for piece in layout.placed.iter().chain(&layout.marks_only) {
+            words.extend(piece.drawing.text_boxes.iter().cloned());
+            for stroke in &piece.drawing.strokes {
+                append_path(stroke, false, &mut linework, KEEP_OUT_LIMIT);
+            }
+            for outline in &piece.drawing.outlines {
+                append_path(outline, true, &mut linework, KEEP_OUT_LIMIT);
+            }
+        }
+    }
+    let words: Vec<Vec<Point2>> = words
+        .iter()
+        .filter(|word| word.len() >= 3)
+        .map(|word| grown(word, room.gap))
+        .collect();
+    let cell = annotation_model_size(GRID_CELL_MILLIMETRES, scale);
+    let mut word_grid = Grid::new(cell);
+    for (index, word) in words.iter().enumerate() {
+        word_grid.insert(&extent_of(word), index);
+    }
+    let mut line_grid = Grid::new(cell);
+    for (index, line) in linework.iter().enumerate() {
+        line_grid.insert(&line.bounding_box(), index);
+    }
+    Obstacles {
+        words,
+        word_grid,
+        linework,
+        line_grid,
+    }
+}
+
+impl Obstacles {
+    /// How many of the drawing's words `notes` lie on, each counted once
+    /// however many cells or note outlines find it.
+    fn words_under(&self, notes: &[Vec<Point2>]) -> usize {
+        let mut under: Vec<usize> = Vec::new();
+        for note in notes {
+            let bounds = extent_of(note);
+            if note.len() < 3 || bounds.empty() {
+                continue;
+            }
+            let mut lies_on = |index: usize| {
+                if convex_overlap(note, &self.words[index]) {
+                    under.push(index);
+                }
+                // Every word near is looked at: they are counted, not only found.
+                false
+            };
+            self.word_grid.any_near(&bounds, &mut lies_on);
+            for &index in &self.word_grid.oversized {
+                lies_on(index);
+            }
+        }
+        under.sort_unstable();
+        under.dedup();
+        under.len()
+    }
+
+    /// Whether `notes` cross any of the drawing's linework.
+    fn crosses_linework(&self, notes: &[Vec<Point2>]) -> bool {
+        notes.iter().any(|note| {
+            let bounds = extent_of(note);
+            if note.len() < 3 || bounds.empty() {
+                return false;
+            }
+            let meets = |index: usize| segment_meets_convex(note, &self.linework[index]);
+            self.line_grid.any_near(&bounds, meets)
+                || self.line_grid.oversized.iter().any(|&index| meets(index))
+        })
+    }
+}
+
+fn conflicts(candidate: &Placed, placed: &[Placed], obstacles: &Obstacles) -> Meeting {
+    let mut meeting = Meeting {
+        notes: obstacles.words_under(&candidate.notes),
+        linework: obstacles.crosses_linework(&candidate.notes),
+        ..Meeting::default()
+    };
     for other in placed {
         if !boxes_meet(&candidate.extent, &other.extent) {
             continue;
@@ -244,24 +420,27 @@ fn conflicts(candidate: &Placed, placed: &[Placed]) -> Meeting {
 
 /// What spreading did: how many leaders were looked at, how many had their
 /// note moved, and how many still meet another with nowhere clear to go -
-/// of those, how many still lie on another's note (the rest only have a
-/// leader line through a note) - and which, by their place in the order
-/// given, so that a reply can name them for a person or an agent to move by
-/// hand.
+/// of those, how many still lie on another's note or on the drawing's words
+/// (the rest only have a leader line through a note) - and which, by their
+/// place in the order given, so that a reply can name them for a person or
+/// an agent to move by hand. Apart from those, how many are clear of every
+/// note, word and leader line but still lie across linework, having nowhere
+/// clear of that too: not overlapping, and not named.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpreadCount {
     pub count: usize,
     pub moved: usize,
     pub overlapping: usize,
     pub on_notes: usize,
+    pub on_linework: usize,
     pub still: Vec<usize>,
 }
 
-/// `leaders` - in the order given - moved apart from each other and from the
-/// `fixed` leaders of the model, which stay as they are: each note end
-/// (last vertex) at the first clear place of the ring around the vertex
-/// before it. A leader with fewer than two vertices or with no note is left
-/// as it is.
+/// `leaders` - in the order given - moved apart from each other, from the
+/// `fixed` leaders of the model, which stay as they are, and from the
+/// model's drawn words and linework: each note end (last vertex) at the
+/// first clear place of the ring around the vertex before it. A leader with
+/// fewer than two vertices or with no note is left as it is.
 pub fn spread_notes(
     model: &Model,
     leaders: &mut [LeaderGeometry],
@@ -271,6 +450,7 @@ pub fn spread_notes(
     context: &LeaderContext,
     room: SpreadRoom,
 ) -> SpreadCount {
+    let obstacles = obstacles_of(model, scale, measure, context, room);
     let mut placed: Vec<Placed> = fixed
         .iter()
         .filter_map(
@@ -289,7 +469,10 @@ pub fn spread_notes(
     for (index, leader) in leaders.iter_mut().enumerate() {
         let here = placed_of(model, leader, scale, measure, context, room);
         let vertices = leader.vertices.len();
-        if vertices < 2 || here.notes.is_empty() || conflicts(&here, &placed).clear() {
+        if vertices < 2
+            || here.notes.is_empty()
+            || conflicts(&here, &placed, &obstacles).clear()
+        {
             placed.push(here);
             continue;
         }
@@ -297,31 +480,39 @@ pub fn spread_notes(
         let hang = leader.vertices[vertices - 1];
         let own = hang - pivot;
         let distance = own.length();
-        let heading = if distance > 0.0 {
+        let has_own_place = distance > 0.0;
+        let heading = if has_own_place {
             own.y.atan2(own.x)
         } else {
             0.25 * std::f64::consts::PI
         };
-        let distance = if distance > 0.0 {
+        let distance = if has_own_place {
             distance
         } else {
             room.gap.max(1.0)
         };
         let mut best: Option<(Meeting, Point2, Placed)> = None;
-        let mut clear = false;
-        'search: for reach in REACHES {
-            for turn in TURNS {
-                let angle = heading + turn.to_radians();
-                let moved = pivot + Vec2::new(angle.cos(), angle.sin()) * (distance * reach);
+        'search: for (at_reach, reach) in REACHES.iter().enumerate() {
+            for (at_turn, turn) in TURNS.iter().enumerate() {
+                // The first place is the note's own (REACHES and TURNS start
+                // at 1 and 0), taken as it is: worked out again from its
+                // angle it can differ in the last bit, and a note with
+                // nowhere better to go - one across linework in a drawing
+                // full of it - would be counted as moved and make a step.
+                let moved = if has_own_place && at_reach == 0 && at_turn == 0 {
+                    hang
+                } else {
+                    let angle = heading + turn.to_radians();
+                    pivot + Vec2::new(angle.cos(), angle.sin()) * (distance * reach)
+                };
                 let mut tried = leader.clone();
                 tried.vertices[vertices - 1] = moved;
                 let shape = placed_of(model, &tried, scale, measure, context, room);
-                let met = conflicts(&shape, &placed);
+                let met = conflicts(&shape, &placed, &obstacles);
                 if best.as_ref().is_none_or(|(least, _, _)| met < *least) {
                     best = Some((met, moved, shape));
                 }
                 if met.clear() {
-                    clear = true;
                     break 'search;
                 }
             }
@@ -332,12 +523,14 @@ pub fn spread_notes(
                     leader.vertices[vertices - 1] = moved;
                     count.moved += 1;
                 }
-                if !clear {
+                if !met.apart() {
                     count.overlapping += 1;
                     if met.notes > 0 {
                         count.on_notes += 1;
                     }
                     count.still.push(index);
+                } else if met.linework {
+                    count.on_linework += 1;
                 }
                 placed.push(shape);
             }
@@ -348,8 +541,8 @@ pub fn spread_notes(
 }
 
 /// LEADER SPREAD's edit: the leaders `ids` spread (spread_notes) apart from
-/// each other and from every other leader of the drawing, as ONE command
-/// ("SPREAD_LEADERS"), None when no note moves.
+/// each other, from every other leader of the drawing and from its words and
+/// linework, as ONE command ("SPREAD_LEADERS"), None when no note moves.
 pub struct LeaderSpread {
     pub command: Option<CommandPtr>,
     pub count: SpreadCount,

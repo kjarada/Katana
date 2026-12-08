@@ -38,8 +38,8 @@ use katana_entity::leader_values::check_leader_template;
 use katana_math::numerics::{DEG_TO_RAD, RAD_TO_DEG};
 
 use super::{
-    BODY_WIDTH, FOR_ANGLE, FOR_LENGTH, describe, insert_value_name, leaders_for_line_spread,
-    matched, note_word, plain_word,
+    BODY_WIDTH, FOR_ANGLE, FOR_LENGTH, NoteSpread, describe, insert_value_name,
+    leaders_for_line_spread, matched, note_word, plain_word,
 };
 use crate::annotation::dialog_support::{TableLook, spin_value, table_look};
 use crate::annotation::form_widgets::{button, check};
@@ -49,7 +49,6 @@ use crate::dialog_layout as layout;
 use crate::drive::controls::{self, Choice, TextOptions};
 use crate::shell::dialog;
 use crate::theme::palette;
-use katana_cad::annotation::leader_spread::DEFAULT_GAP_MM;
 
 /// The kinds a saved template is tried as, in order: a label style has a kind, and its template
 /// is checked against what that kind of label offers. Point first: the common values and every
@@ -416,9 +415,9 @@ impl TemplateTab {
         ))
     }
 
-    /// The line Make Leaders runs: LEADER FOR with the note, the direction and distance, and the
-    /// scope's words.
-    pub(super) fn make_line(&self, document: &Document) -> Result<String> {
+    /// The line Make Leaders runs: LEADER FOR with the note, the direction and distance, `spread`
+    /// when Keep the notes apart is ticked, and the scope's words.
+    pub(super) fn make_line(&self, document: &Document, spread: NoteSpread) -> Result<String> {
         let scope = self.scope.verb_words()?;
         let Some(note) = self.note(document) else {
             return Err(Error::new(
@@ -436,7 +435,7 @@ impl TemplateTab {
             &change,
             self.angle,
             self.length,
-            self.spread.then_some(DEFAULT_GAP_MM),
+            self.spread.then_some(spread),
         )
     }
 

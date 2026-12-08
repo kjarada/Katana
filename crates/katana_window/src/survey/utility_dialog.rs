@@ -44,6 +44,7 @@
 //!                        utilityScopeLayers, utilityLayers, utilitySublayers, utilityScopeDrawing,
 //!                        utilityType<Point|Line|...>, utilityFilterLayer, utilityFilterStyle,
 //!                        utilityFilterColour, utilityFilterProperty, utilityFilterValue,
+//!                        utilityFilterAddProperty and the property rows it adds,
 //!                        utilityFilterText, utilityDrawnOnly); live when the source is the drawing
 //! utilitySpacing         the longest detected segment that keeps QL-B, metres (SPACING; Draw,
 //!                        Report and Regrade)
