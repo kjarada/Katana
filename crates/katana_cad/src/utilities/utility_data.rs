@@ -1431,6 +1431,79 @@ fn points_on<'a>(points: &[&'a EntityView], place: Point2) -> Vec<&'a EntityView
         .collect()
 }
 
+// The line's attributes (SERVICE_KEYS and a delivery schema's line fields)
+// that the line entity `run` does not carry, as the points on its vertices
+// agree on them: each key that one or more of those points carries, when every
+// one carrying it says the same. Where they disagree, the sentences naming two
+// points and what each says, one for each key - which of them is the asset's
+// is not guessed; the line's own property (utility.type on it, as MODIFY ...
+// SET PROP= puts one) settles it.
+fn agreed_by_points(
+    line: &str,
+    run: &Entity,
+    points: &[&EntityView],
+) -> std::result::Result<PropertyMap, Vec<String>> {
+    let mut agreed: BTreeMap<String, (PropertyValue, String, EntityId)> = BTreeMap::new();
+    let mut disagreed: BTreeMap<String, String> = BTreeMap::new();
+    for place in run_vertices(run) {
+        let Some(point) = points_on(points, place).first().map(|view| &view.entity) else {
+            continue;
+        };
+        for (key, value) in &point.properties {
+            let is_line_key = SERVICE_KEYS.contains(&key.as_str())
+                || key
+                    .strip_prefix(keys::FIELD_PREFIX)
+                    .is_some_and(is_line_field);
+            if !is_line_key || value_of(run, key).is_some() {
+                continue;
+            }
+            let text = String::from(trimmed_text(&property_to_string(value)));
+            if text.is_empty() {
+                continue;
+            }
+            match agreed.get(key) {
+                None => {
+                    agreed.insert(key.clone(), (value.clone(), text, point.id));
+                }
+                Some((_, said, first)) if *said != text && !disagreed.contains_key(key) => {
+                    disagreed.insert(
+                        key.clone(),
+                        format!(
+                            "line {line}: its points disagree about {key}: #{first} says \
+                             \"{said}\" and #{} says \"{text}\"; put {key} on {} to say which",
+                            point.id,
+                            source_label(run)
+                        ),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if !disagreed.is_empty() {
+        return Err(disagreed.into_values().collect());
+    }
+    Ok(agreed
+        .into_iter()
+        .map(|(key, (value, _, _))| (key, value))
+        .collect())
+}
+
+// The one refusal for every line whose points disagree, each line's sentences
+// joined, so that a survey's strings are put right in one pass rather than one
+// run of the verb each.
+fn disagreement_refusal(disagreements: &[String]) -> Error {
+    let message = match disagreements {
+        [one] => one.clone(),
+        many => format!(
+            "{} lines' points disagree about their attributes: {}",
+            many.len(),
+            many.join("; ")
+        ),
+    };
+    Error::new(ErrorCode::InvalidArgument, message)
+}
+
 /// The services the lines and open polylines of `matched` are, each read whole
 /// from the entity; the points of `matched` supply their vertices (the C++
 /// default options are GeometryServiceOptions::default()).
@@ -1449,8 +1522,9 @@ fn points_on<'a>(points: &[&'a EntityView], place: Point2) -> Vec<&'a EntityView
 /// point's keys::HEIGHTS, else the line's, else options.heights says, where the
 /// point does not give that level itself. The line's attributes (type, owner,
 /// material, diameter, status, configuration, description, and a delivery
-/// schema's line fields) come from the line entity and `options`, never from a
-/// point.
+/// schema's line fields) come from the line entity, then from what every point
+/// on its vertices that says one agrees on (agreed_by_points: a field file
+/// records them on each shot of a string), then `options`.
 ///
 /// A line entity's depth (keys::DEPTH, or a depth field) is every vertex's: a
 /// record of a main laid at 0.9 m says so of all of it.
@@ -1462,7 +1536,8 @@ fn points_on<'a>(points: &[&'a EntityView], place: Point2) -> Vec<&'a EntityView
 /// option gives a method; a value on an entity that does not read, as
 /// read_utility_data would refuse it on a drawn point; a vertex id twice in
 /// one line; a point that is a vertex of a schedule but has no line
-/// (read_utility_data's stray point).
+/// (read_utility_data's stray point); and, in one refusal naming every one,
+/// the lines whose points disagree about an attribute the line does not say.
 pub fn read_geometry_services(
     model: &Model,
     matched: &[EntityId],
@@ -1551,6 +1626,7 @@ pub fn read_geometry_services(
     let point_number = SurveyImportOptions::default().point_number_property;
     let mut ids: BTreeSet<String> = BTreeSet::new();
     let mut used: BTreeSet<EntityId> = BTreeSet::new();
+    let mut disagreements: Vec<String> = Vec::new();
     for &view in &runs {
         let run = &view.entity;
         let name = name_of_run(view);
@@ -1579,6 +1655,23 @@ pub fn read_geometry_services(
         }
 
         let mut service = service_defaults(options);
+        // What the points on its vertices agree on, where the line says nothing itself: a
+        // survey that records an asset's type, owner and material on every shot of its
+        // string (a field file's point attributes) says them so. Before the line's own
+        // values, which win, and over the options, which fill only what the data does
+        // not say. A line whose points disagree is not drawn; the others are still read,
+        // to name every such line in the one refusal after the loop.
+        match agreed_by_points(&id, run, &points) {
+            Ok(agreed) => {
+                for (key, value) in agreed {
+                    service.insert(key, value);
+                }
+            }
+            Err(sentences) => {
+                disagreements.push(sentences.join("; "));
+                continue;
+            }
+        }
         copy_keys(run, &SERVICE_KEYS, &mut service);
         copy_fields(run, true, &mut service);
         service
@@ -1691,6 +1784,9 @@ pub fn read_geometry_services(
         let read = read_service(&id, &members)?;
         out.lines.push(read.line);
         out.sources.push(run.id);
+    }
+    if !disagreements.is_empty() {
+        return Err(disagreement_refusal(&disagreements));
     }
 
     // A point of a service drawn before is that service's, not loose.

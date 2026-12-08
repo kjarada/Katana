@@ -635,8 +635,19 @@ pipes - heights and all, since every import writes them one way
   property (the keys a drawn point carries, "What the grading found is on
   the entities" above), then the line's, then the verb's option. The line's
   attributes - type, owner, material, diameter, status, configuration,
-  description - are the line's and the options' alone, never a point's. A
-  line may say a method, uncertainties, level reference, claim, path and
+  description - are the line's own; where the line says none, what every
+  point on its vertices that says one agrees on (a field file records an
+  asset's `AssetType`, `AssetOwner` and `Material` on every shot of its
+  string, read through `FIELDS` as the schedule's columns); then the
+  options'. Points that disagree are refused by name, two of them and what
+  each says, since which is the asset's is not guessed - the rule a schedule
+  already holds for two rows of one asset ("The TfNSW Utility Schema"); every
+  line that disagrees is named in the one refusal, so a field file's strings
+  are put right in one pass (on a field file of 49 services, three). Added
+  on 2026-12-08, when a real field file's services all came out `unknown`:
+  until then a point's attributes were never the line's
+  (`utility_geometry::a_strings_attributes_are_what_its_points_all_say_and_points_that_disagree_are_refused`).
+  A line may say a method, uncertainties, level reference, claim, path and
   depth for all its vertices; a depth on a record of a main "laid at 0.9 m"
   is the depth all along it. The utility properties are set the one way any
   property is: `MODIFY <scope> SET PROP=utility.method:pothole`, Format >

@@ -609,8 +609,11 @@ mod utility_geometry {
             props(vec![
                 ("utility.method", text("GPR")),
                 ("utility.h_unc", real(0.05)),
-                // A point says nothing of its line: the line is the gas main.
+                // The line's own type wins over a point's: the line is the gas main.
                 ("utility.type", text("water")),
+                // An attribute the line does not carry is the points' (a schedule
+                // reads an asset's attributes from its rows, a field file records
+                // them on its shots), over the options' default.
                 ("utility.owner", text("Someone")),
             ]),
         );
@@ -630,7 +633,7 @@ mod utility_geometry {
         let gas = &services.lines[0];
         assert_eq!(gas.id, "G1");
         assert_eq!(gas.attributes.r#type, UtilityType::Gas);
-        assert_eq!(gas.attributes.owner, "GasCo");
+        assert_eq!(gas.attributes.owner, "Someone");
         assert_eq!(gas.vertices.len(), 3);
         assert_eq!(
             gas.vertices[0].evidence.method,
@@ -651,6 +654,93 @@ mod utility_geometry {
         assert_eq!(gas.vertices[0].id, "G1-1");
         assert_eq!(gas.vertices[1].id, "7");
         assert_eq!(gas.vertices[2].id, "G1-3");
+    }
+
+    #[test]
+    fn a_strings_attributes_are_what_its_points_all_say_and_points_that_disagree_are_refused() {
+        // A field file records an asset's type, owner and material on every shot of its string,
+        // through FIELDS as the schedule's columns; the string itself carries only its code.
+        let mut session = Session::default();
+        session.ok("LAYER NEW survey");
+        for (y, code) in [(0.0, "TN1"), (20.0, "TN2")] {
+            string(
+                &mut session,
+                "survey",
+                vec![p(0.0, y), p(5.0, y), p(10.0, y)],
+                &[],
+                props(vec![("code", text(code))]),
+                false,
+            );
+            for x in [0.0, 5.0, 10.0] {
+                let number = format!("{code}-{x}");
+                point(
+                    &mut session,
+                    "survey",
+                    p(x, y),
+                    &number,
+                    None,
+                    props(vec![
+                        ("AssetType", text("Communication")),
+                        ("AssetOwner", text("Telstra")),
+                        ("LocateMethod", text("Electronic Detection")),
+                    ]),
+                );
+            }
+        }
+        let options = GeometryServiceOptions {
+            fields: vec![
+                (String::from("type"), String::from("AssetType")),
+                (String::from("owner"), String::from("AssetOwner")),
+                (String::from("method"), String::from("LocateMethod")),
+            ],
+            ..GeometryServiceOptions::default()
+        };
+        let scope = all(&session);
+        let services = must(read_geometry_services(
+            session.document.model(),
+            &scope,
+            &options,
+        ));
+        // AS 5488.2's "Communication" is a telecommunications service.
+        assert_eq!(services.lines.len(), 2);
+        let line = &services.lines[0];
+        assert_eq!(line.attributes.r#type, UtilityType::Telecommunications);
+        assert_eq!(line.attributes.owner, "Telstra");
+
+        // A shot of TN1 says another owner and another type: one line, both named.
+        let last = largest_id(&session.document);
+        let refusal = |session: &Session| {
+            match read_geometry_services(session.document.model(), &scope, &options) {
+                Ok(_) => panic!("points that disagree are refused"),
+                Err(error) => error.message,
+            }
+        };
+        session.ok(&format!("SELECT {}", last - 4));
+        session.ok("PROP SET AssetOwner Optus");
+        session.ok("PROP SET AssetType Gas");
+        let one = refusal(&session);
+        assert!(
+            one.starts_with("line TN1: its points disagree about utility.owner")
+                && one.contains("disagree about utility.type")
+                && !one.contains("lines'"),
+            "{one}"
+        );
+
+        // A shot of each string says another owner: which is the asset's is not guessed, and
+        // both strings are named in the one refusal, to be put right in one pass.
+        // The last point of each string: TN2's string and three points follow TN1's last.
+        session.ok(&format!("SELECT {last} {}", last - 4));
+        session.ok("PROP SET AssetOwner Optus");
+        session.ok("PROP SET AssetType Communication");
+        let refused = refusal(&session);
+        assert!(
+            refused.starts_with("2 lines' points disagree")
+                && refused.contains("line TN1: its points disagree about utility.owner")
+                && refused.contains("line TN2: its points disagree about utility.owner")
+                && refused.contains("Telstra")
+                && refused.contains("Optus"),
+            "{refused}"
+        );
     }
 
     #[test]
