@@ -26,6 +26,21 @@
 # not copied (none is needed by the formats Katana's tests use).
 set -euo pipefail
 
+# Typed in PowerShell or cmd, "bash" is WSL's, where C:\msys64 is /mnt/c/msys64 and not the
+# /c/msys64 this script reads ("cp: cannot stat '/c/msys64/ucrt64/share/gdal'", 2026-12-08):
+# the script runs itself again in MSYS2's bash, in the same folder, with the same arguments.
+if [ -z "${MSYSTEM:-}" ] && grep -qi microsoft /proc/version 2>/dev/null; then
+    msys_bash=/mnt/c/msys64/usr/bin/bash.exe
+    if [ ! -x "$msys_bash" ]; then
+        echo "stage_windows.sh needs MSYS2's bash (C:\\msys64); this is WSL's" >&2
+        exit 1
+    fi
+    self="$0"
+    case "$self" in /*) self="$(wslpath -m "$self")" ;; esac
+    exec "$msys_bash" -lc 'cd "$1" && shift && exec bash "$@"' stage_windows \
+        "$(wslpath -m "$PWD")" "$self" "$@"
+fi
+
 if [ "${1:-}" = "--beside" ]; then
     stage=build/windows/Katana
     bash "$0" target/release "$stage" >/dev/null

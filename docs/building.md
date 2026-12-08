@@ -68,6 +68,17 @@ bash tools/build_visible.sh targets             # the release's targets this mac
 bash tools/build_visible.sh close               # close this checkout's finished windows
 ```
 
+**Typed in PowerShell or cmd, `bash` is WSL's**, not MSYS2's (the
+`WindowsApps\bash.exe` comes first on Windows' `PATH`), and there
+`C:\msys64` is `/mnt/c/msys64`, not the `/c/msys64` the scripts read: on
+2026-12-08 `bash tools/stage_windows.sh` from PowerShell failed with "cp:
+cannot stat '/c/msys64/ucrt64/share/gdal'". Started so, `stage_windows.sh`
+and `build_visible.sh` run themselves again in `C:\msys64\usr\bin\bash.exe`,
+in the same folder with the same arguments, so either works from any shell
+(`build_visible.sh`'s own steps inside WSL, `--inside-wsl`, are left alone).
+Rejected: telling the person to open an MSYS2 shell first, which the
+documentation already said and the shell they had open did not do.
+
 **Clippy is the one beside the build's cargo.** The script runs the
 `cargo-clippy` in the folder of the `cargo` on `PATH` (`cargo_clippy`), not
 `cargo clippy`: cargo looks for a subcommand in `%USERPROFILE%\.cargo\bin`

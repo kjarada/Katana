@@ -100,6 +100,18 @@ main() {
         prune_build_folders "$@"
         return
     fi
+    # Typed in PowerShell or cmd, "bash" is WSL's, which has no MSYS2, no cmd.exe window of
+    # this kind and /mnt/c where /c is meant: the script runs itself again in MSYS2's bash, in
+    # the same folder, with the same arguments (`wsl` among them still builds in WSL).
+    if [ -z "${MSYSTEM:-}" ] && grep -qi microsoft /proc/version 2>/dev/null; then
+        local msys_bash=/mnt/c/msys64/usr/bin/bash.exe
+        if [ ! -x "$msys_bash" ]; then
+            echo "build_visible.sh needs MSYS2's bash (C:\\msys64); this is WSL's" >&2
+            return 1
+        fi
+        exec "$msys_bash" -lc 'cd "$1" && shift && exec bash "$@"' build_visible \
+            "$(wslpath -m "$PWD")" "$(wslpath -m "$script")" "$@"
+    fi
     if [ "${1:-}" = close ]; then
         close_finished "$script"
         return
