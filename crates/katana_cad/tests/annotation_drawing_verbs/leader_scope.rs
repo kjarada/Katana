@@ -17,6 +17,9 @@ use std::sync::Arc;
 
 use katana_cad::ScopeView;
 use katana_cad::annotation::command_words::anchor_word;
+use katana_cad::annotation::drawing::estimated_measure;
+use katana_cad::annotation::leader_draw::build_leader_level;
+use katana_cad::annotation::leader_spread::{DEFAULT_GAP_MM, spread_leaders};
 use katana_cad::annotation::leader_edit::{
     ReadKind, leader_says, leaders_reading, rename_leader_reads,
 };
@@ -75,6 +78,47 @@ fn hang(s: &Session, id: EntityId) -> Point2 {
 
 fn first_line(reply: &str) -> &str {
     reply.find('\n').map_or(reply, |at| &reply[..at])
+}
+
+// How many pairs of `ids`' notes overlap, each note's extent the axis-aligned
+// box of its text boxes as the leader draws them at the drawing's scale.
+// Independent of LEADER SPREAD's own test (convex polygons grown by a gap):
+// a plain box overlap, so a spread that only satisfied itself would fail here.
+fn overlapping_notes(s: &Session, ids: &[EntityId]) -> usize {
+    overlapping_notes_read(s, ids, 0.0)
+}
+
+// As overlapping_notes, the notes drawn for a view whose sheet's horizontal is the model
+// direction `horizontal` (a turn of a quarter keeps their boxes square to the axes, so the box
+// test stays exact).
+fn overlapping_notes_read(s: &Session, ids: &[EntityId], horizontal: f64) -> usize {
+    let boxes: Vec<Box2> = ids
+        .iter()
+        .map(|&id| {
+            let drawing = build_leader_level(
+                s.document.model(),
+                &s.leader(id),
+                s.document.annotation_scale(),
+                &estimated_measure(),
+                &leader_context(&s.document),
+                horizontal,
+            );
+            let mut extent = Box2::default();
+            for corner in drawing.text_boxes.iter().flatten() {
+                extent.expand(*corner);
+            }
+            extent
+        })
+        .collect();
+    let mut pairs = 0;
+    for (at, a) in boxes.iter().enumerate() {
+        for b in &boxes[at + 1..] {
+            if a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y {
+                pairs += 1;
+            }
+        }
+    }
+    pairs
 }
 
 // The ids of the "id=N ..." lines of a LEADER LIST reply, in the order given.
@@ -689,6 +733,295 @@ mod leader_scope {
         let one = s.run("LEADER FOR SELECTION preset=level");
         assert_eq!(first_line(&one), "scope=selection matched=1", "{one}");
         assert_eq!(says(&s, s.last()), "RL 40.000");
+    }
+
+    #[test]
+    fn attributes_lists_every_value_a_template_can_name_across_a_scope_with_counts() {
+        let mut s = Session::default();
+        let a = point(&mut s, pt(0.0, 0.0), "0", real("invert", 10.25));
+        point(
+            &mut s,
+            pt(10.0, 0.0),
+            "0",
+            PropertyMap::from([
+                (String::from("invert"), PropertyValue::Real(9.5)),
+                (
+                    String::from("material"),
+                    PropertyValue::Text(String::from("PVC")),
+                ),
+            ]),
+        );
+        point(&mut s, pt(20.0, 0.0), "0", PropertyMap::new());
+        let steps = s.steps();
+        let reply = s.run("LEADER ATTRIBUTES DRAWING");
+        assert!(first_line(&reply).contains("matched=3"), "{reply}");
+        assert!(
+            reply.contains("attributes entities=3 read=3 offered=3"),
+            "{reply}"
+        );
+        // invert on two of the three, the first one's 10.25 in a number's own
+        // three decimals; material on one; an id on every one, a's the example.
+        assert!(
+            reply.contains("value name=prop.invert entities=2 example=10.250"),
+            "{reply}"
+        );
+        assert!(
+            reply.contains("value name=prop.material entities=1 example=PVC"),
+            "{reply}"
+        );
+        assert!(
+            reply.contains(&format!("value name=id entities=3 example={a}")),
+            "{reply}"
+        );
+        assert_eq!(s.steps(), steps, "nothing is made");
+        // Named by id there is no scope record.
+        let one = s.run(&format!("LEADER ATTRIBUTES {a}"));
+        assert!(
+            one.starts_with("attributes entities=1 read=1 offered=1"),
+            "{one}"
+        );
+        assert!(
+            s.refusal("LEADER ATTRIBUTES")
+                .contains("usage: LEADER ATTRIBUTES")
+        );
+    }
+
+    #[test]
+    fn for_preview_says_what_each_would_say_makes_nothing_and_make_agrees() {
+        let mut s = Session::default();
+        let a = point(&mut s, pt(0.0, 0.0), "0", real("invert", 10.25));
+        let b = point(&mut s, pt(10.0, 0.0), "0", real("invert", 9.5));
+        let c = point(&mut s, pt(20.0, 0.0), "0", PropertyMap::new());
+        let steps = s.steps();
+        let count = s.document.model().entities.size();
+        let line = "LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\"";
+        let reply = s.run(&format!("{line} PREVIEW"));
+        assert!(first_line(&reply).contains("matched=3"), "{reply}");
+        assert!(reply.contains("preview leaders=2 skipped=1"), "{reply}");
+        assert!(
+            reply.contains(&format!("would target={a} type=Point says=\"IL 10.25\"")),
+            "{reply}"
+        );
+        assert!(
+            reply.contains(&format!("would target={b} type=Point says=\"IL 9.50\"")),
+            "{reply}"
+        );
+        // c has no invert: its line would say nothing, so it gets no leader.
+        let skip = reply
+            .lines()
+            .find(|line| line.starts_with(&format!("skip target={c} type=Point why=")))
+            .unwrap_or_else(|| panic!("c is skipped: {reply}"));
+        assert!(skip.contains("no prop.invert"), "{skip}");
+        assert_eq!(s.steps(), steps, "a preview is no step");
+        assert_eq!(
+            s.document.model().entities.size(),
+            count,
+            "and makes nothing"
+        );
+
+        // Made, it makes what it previewed.
+        let made = s.run(line);
+        assert!(made.contains("created leaders=2"), "{made}");
+        let ids = s.document.last_created_entities();
+        assert_eq!(says(&s, ids[0]), "IL 10.25");
+        assert_eq!(says(&s, ids[1]), "IL 9.50");
+
+        // The word after LAYERS names a layer, even one called preview.
+        s.run("LAYER NEW preview");
+        point(&mut s, pt(30.0, 0.0), "preview", real("invert", 8.0));
+        let layer = s.run("LEADER FOR LAYERS preview template=\"IL {prop.invert:.2f}\"");
+        assert!(layer.contains("created leaders=1"), "{layer}");
+        assert_eq!(says(&s, s.last()), "IL 8.00");
+    }
+
+    #[test]
+    fn spread_keeps_crowded_notes_apart_the_tips_still_and_again_moves_nothing() {
+        let mut s = Session::default();
+        // Five pits half a metre apart in a row: at 1:1000 a 2.5 mm note is 2.5 m high and its
+        // words some metres long, so LEADER FOR's notes, all 10 mm up and right of their pits,
+        // lie over one another.
+        for k in 0..5 {
+            point(
+                &mut s,
+                pt(f64::from(k) * 0.5, 0.0),
+                "0",
+                real("invert", 10.0 + f64::from(k)),
+            );
+        }
+        s.run("LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\"");
+        let made = s.document.last_created_entities();
+        assert_eq!(made.len(), 5);
+        assert!(overlapping_notes(&s, &made) > 0, "the premise: crowded");
+        let tips: Vec<Point2> = made.iter().map(|&id| s.leader(id).vertices[0]).collect();
+        let steps = s.steps();
+        let reply = s.run("LEADER SPREAD DRAWING");
+        assert!(
+            reply.contains("spread leaders=5") && reply.contains("overlapping=0"),
+            "{reply}"
+        );
+        assert_eq!(s.steps(), steps + 1, "one step");
+        assert_eq!(overlapping_notes(&s, &made), 0, "{reply}");
+        for (&id, tip) in made.iter().zip(&tips) {
+            assert_eq!(s.leader(id).vertices[0], *tip, "the tip of {id} stays");
+            assert!(says(&s, id).starts_with("IL "), "the note still reads");
+        }
+        // Apart already: nothing moves, and no step is made.
+        let again = s.run("LEADER SPREAD DRAWING");
+        assert!(again.contains("moved=0"), "{again}");
+        assert_eq!(s.steps(), steps + 1);
+        s.run("UNDO");
+        assert!(overlapping_notes(&s, &made) > 0, "undone, crowded again");
+    }
+
+    #[test]
+    fn notes_clear_in_the_model_are_spread_for_the_turned_view_they_are_read_in() {
+        // Five pits 4 m apart up a column, at 1:1000: their 2.5 m high notes clear each other
+        // level in the model, but a plan view turned a quarter draws them level on its sheet,
+        // running up the column, and there they lie over one another.
+        let mut s = Session::default();
+        for k in 0..5 {
+            point(
+                &mut s,
+                pt(0.0, f64::from(k) * 4.0),
+                "0",
+                real("invert", 10.0 + f64::from(k)),
+            );
+        }
+        s.run("LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\"");
+        let made = s.document.last_created_entities();
+        let turned = 0.5 * std::f64::consts::PI;
+        assert_eq!(overlapping_notes(&s, &made), 0, "the premise: clear level");
+        assert!(
+            overlapping_notes_read(&s, &made, turned) > 0,
+            "the premise: crowded turned"
+        );
+        let reply = s.run("LEADER SPREAD DRAWING viewrotation=90");
+        assert!(reply.contains(" overlapping=0"), "{reply}");
+        assert_eq!(overlapping_notes_read(&s, &made, turned), 0, "{reply}");
+    }
+
+    #[test]
+    fn viewrotation_is_the_rotation_a_sheets_plan_has_and_the_notes_are_spread_for_it() {
+        // Five crowded pits, spread for a plan turned 30 degrees: as the sheet painter turns
+        // the view by minus its rotation, the sheet's horizontal runs at +30 degrees in the
+        // model, and spreading the notes measured so again finds nothing to move. Measured the
+        // other way they are 60 degrees off and would meet.
+        let mut s = Session::default();
+        for k in 0..5 {
+            point(
+                &mut s,
+                pt(f64::from(k) * 0.5, 0.0),
+                "0",
+                real("invert", 10.0 + f64::from(k)),
+            );
+        }
+        s.run("LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\"");
+        let made = s.document.last_created_entities();
+        let reply = s.run("LEADER SPREAD DRAWING viewrotation=30");
+        assert!(reply.contains(" overlapping=0"), "{reply}");
+        let again = spread_leaders(
+            s.document.model(),
+            made.clone(),
+            s.document.annotation_scale(),
+            &estimated_measure(),
+            &leader_context(&s.document),
+            DEFAULT_GAP_MM,
+            30.0_f64.to_radians(),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.describe()));
+        assert_eq!(again.count.moved, 0, "{reply}");
+        assert_eq!(again.count.overlapping, 0, "{reply}");
+    }
+
+    #[test]
+    fn for_with_spread_makes_the_notes_apart_in_its_one_step() {
+        let mut s = Session::default();
+        for k in 0..5 {
+            point(
+                &mut s,
+                pt(f64::from(k) * 0.5, 0.0),
+                "0",
+                real("invert", 10.0 + f64::from(k)),
+            );
+        }
+        let steps = s.steps();
+        let reply = s.run("LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\" spread=on");
+        assert!(reply.contains("created leaders=5"), "{reply}");
+        // What spreading did is said, and here everything was cleared.
+        assert!(reply.contains(" overlapping=0 onnotes=0"), "{reply}");
+        assert!(!reply.contains(" moved=0 overlapping"), "{reply}");
+        assert_eq!(s.steps(), steps + 1);
+        let made = s.document.last_created_entities();
+        assert_eq!(overlapping_notes(&s, &made), 0);
+        assert!(
+            s.refusal("LEADER FOR DRAWING text=A spread=lots")
+                .contains("spread")
+        );
+    }
+
+    #[test]
+    fn notes_spreading_cannot_clear_are_named_by_id_and_every_other_is_clear() {
+        // 200 notes on one point: the search has 176 places around a tip (16 directions at 11
+        // distances), and two notes in one place meet, so at least 24 are left where they meet
+        // another, and the reply names them for a person or an agent to move.
+        let mut s = Session::default();
+        for k in 0..200 {
+            point(&mut s, pt(0.0, 0.0), "0", real("invert", f64::from(k)));
+        }
+        let reply = s.run("LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\" spread=on");
+        let made = s.document.last_created_entities();
+        assert_eq!(made.len(), 200, "{reply}");
+        let overlapping = reply
+            .split(" overlapping=")
+            .nth(1)
+            .map(leading_number)
+            .unwrap_or_else(|| panic!("{reply}"));
+        let still: Vec<EntityId> = reply
+            .split(" still=")
+            .nth(1)
+            .map(|rest| {
+                rest.split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(leading_number)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(overlapping >= 24, "{reply}");
+        // Two notes in one place lie on each other: at least as many lie on a note.
+        let on_notes = reply
+            .split(" onnotes=")
+            .nth(1)
+            .map(leading_number)
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert!((24..=overlapping).contains(&on_notes), "{reply}");
+        assert_eq!(still.len() as u64, overlapping, "{reply}");
+        assert!(still.iter().all(|id| made.contains(id)), "{reply}");
+        let cleared: Vec<EntityId> = made
+            .iter()
+            .copied()
+            .filter(|id| !still.contains(id))
+            .collect();
+        assert_eq!(overlapping_notes(&s, &cleared), 0);
+        assert!(overlapping_notes(&s, &made) > 0);
+
+        // LEADER SPREAD names its own in the same way: as many ids as it counts.
+        let again = s.run("LEADER SPREAD DRAWING");
+        let counted = again
+            .split(" overlapping=")
+            .nth(1)
+            .map(leading_number)
+            .unwrap_or_else(|| panic!("{again}"));
+        let named = again.split(" still=").nth(1).map_or(0, |rest| {
+            rest.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .split(',')
+                .count()
+        });
+        assert!(counted > 0, "{again}");
+        assert_eq!(named as u64, counted, "{again}");
     }
 
     #[test]

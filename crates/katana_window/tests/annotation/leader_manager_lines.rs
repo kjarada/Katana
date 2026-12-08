@@ -575,6 +575,9 @@ mod leader_manager_lines {
             last_line(&bench),
             "LEADER ALIGN x=22.5 spacing=8 LAYERS notes"
         );
+        // Spread Overlapping Notes: the same scope, the default clearance of a millimetre.
+        assert!(bench.dialog.spread_selection(&mut bench.host));
+        assert_eq!(last_line(&bench), "LEADER SPREAD gap=1 LAYERS notes");
 
         // The balloons: every numbered one, as it always was, unless ticked.
         assert!(bench.dialog.renumber_balloons(&mut bench.host));

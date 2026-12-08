@@ -128,6 +128,19 @@ Leader records from `katana_leaders` and `LEADER LIST JSON` may also include
 landing direction. Its absence retains the usual direction inferred from
 the leader geometry.
 
+Labelling data from its attributes is the window's Attribute Leaders tab in
+lines, and `katana_leaders`' description says so: `LEADER ATTRIBUTES <scope>`
+lists every value a template can name across the entities the scope takes,
+with counts and an example; `LEADER FOR <scope> template="..." PREVIEW` says
+what each leader would say and makes nothing; without `PREVIEW` it makes them
+in one step; `LABELSTYLE NEW name kind=point text="..."` keeps the template by
+name and `labelstyle=name` makes leaders that read it (`docs/annotation.md`,
+"Attribute leaders"). `spread=on` on `LEADER FOR`, or `LEADER SPREAD
+<scope>`, keeps the notes apart and names by `still=` the ones it could not
+clear, so an agent moves them (`LEADER SET id vertex=N at=x,y`);
+`viewrotation=deg` measures them as a turned sheet's plan draws them
+("Keeping notes apart").
+
 The same records include `points` (the complete ordered `[x,y]` array),
 `textStyle`, `paper_height`, `arrow_size` and `landing`. Inspect these before
 moving a bend or note; index 0 is the arrow tip and the final point is the

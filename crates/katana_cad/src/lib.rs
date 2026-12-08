@@ -25,6 +25,7 @@ pub mod annotation {
     pub mod leader_draw;
     pub mod leader_edit;
     pub mod leader_presets;
+    pub mod leader_spread;
     pub mod text_layout;
 }
 pub mod bim {

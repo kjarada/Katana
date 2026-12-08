@@ -1404,6 +1404,140 @@ mod leader_manager {
         assert!(!bench.enabled("leaderApply"));
         assert!(!bench.dialog.apply(&mut bench.host));
     }
+
+    #[test]
+    fn the_attribute_template_tab_builds_keeps_and_applies_a_template_to_the_data() {
+        let mut host = interpreter_host();
+        let a = run(&mut host, "POINT 0,0");
+        run(&mut host, &format!("SELECT {a}"));
+        run(&mut host, "PROP SET invert 10.25");
+        run(&mut host, "PROP SET depth 1.75");
+        let b = run(&mut host, "POINT 10,0");
+        run(&mut host, &format!("SELECT {b}"));
+        run(&mut host, "PROP SET invert 9.5");
+        run(&mut host, "PROP SET depth 1.5");
+        // No attributes: it gets no leader, and says why.
+        let c = run(&mut host, "POINT 20,0");
+        run(&mut host, &format!("SELECT {a} {b} {c}"));
+        let mut bench = manager(host);
+        bench.dialog.show_tab(Tab::Template);
+        bench.draw();
+        assert_eq!(bench.report("leaderTemplateTaken"), "3 entities taken");
+        // Every attribute across the three: invert on two of them, the first one's value shown.
+        let rows = bench.value_rows("leaderTemplateAttributes");
+        assert!(
+            rows.iter().any(|row| row == "prop.invert=2 of 3=10.250"),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row == "prop.depth=2 of 3=1.750"),
+            "{rows:?}"
+        );
+
+        // Built as a person builds it: words typed, a calculated field opened, the attributes
+        // double-clicked in with a minus between them, the field ended at 2 decimals.
+        bench.fill("leaderTemplateText", "IL ");
+        bench.press("leaderTemplateCalculate");
+        bench
+            .dialog
+            .insert_template_value(bench.host.document(), "prop.invert");
+        bench.draw();
+        bench.press("leaderTemplateSubtract");
+        bench
+            .dialog
+            .insert_template_value(bench.host.document(), "prop.depth");
+        bench.draw();
+        bench.fill("leaderTemplateFormat", "2 decimals");
+        bench.press("leaderTemplateEnd");
+        let template = "IL {=prop.invert - prop.depth:.2f}";
+        assert_eq!(bench.value("leaderTemplateText"), template);
+        // 10.25 - 1.75 = 8.50 and 9.5 - 1.5 = 8.00; c has neither.
+        assert_eq!(
+            bench.row("leaderTemplatePreview", 0),
+            vec![format!("Point {a}"), String::from("IL 8.50")]
+        );
+        assert_eq!(
+            bench.row("leaderTemplatePreview", 1),
+            vec![format!("Point {b}"), String::from("IL 8.00")]
+        );
+        assert!(
+            bench.row("leaderTemplatePreview", 2)[1].starts_with("(none: "),
+            "{:?}",
+            bench.row("leaderTemplatePreview", 2)
+        );
+        assert_eq!(
+            bench.report("leaderTemplatePreviewNote"),
+            "2 would get a leader, 1 would not."
+        );
+
+        // Kept by name: a label style of the first kind whose check takes it, one step.
+        bench.fill("leaderTemplateName", "Invert depth");
+        let before = bench.steps();
+        bench.press("leaderTemplateSave");
+        assert_eq!(bench.dialog.problem(), "");
+        assert_eq!(bench.steps(), before + 1);
+        assert!(
+            bench.dialog.last_line().starts_with("LABELSTYLE NEW ")
+                && bench.dialog.last_line().contains("kind=point"),
+            "{}",
+            bench.dialog.last_line()
+        );
+        let saved = |bench: &Bench<LeaderManagerDialog>| {
+            bench
+                .document()
+                .model()
+                .label_styles
+                .find("Invert depth")
+                .map(|style| style.text.clone())
+        };
+        assert_eq!(saved(&bench).as_deref(), Some(template));
+        bench.draw();
+        assert_eq!(bench.value("leaderTemplateSaved"), "Invert depth");
+        assert!(bench.checked("leaderTemplateLive"));
+
+        // Made: one step, a leader to each that says something, reading the saved template.
+        let before = bench.steps();
+        bench.press("leaderTemplateMake");
+        assert_eq!(bench.dialog.problem(), "");
+        assert_eq!(bench.steps(), before + 1);
+        assert!(
+            bench.dialog.last_line().contains("labelstyle=")
+                && bench.dialog.last_line().contains(" spread=1 "),
+            "{}",
+            bench.dialog.last_line()
+        );
+        assert!(
+            bench
+                .dialog
+                .template_report()
+                .starts_with("made=2 skipped=1"),
+            "{}",
+            bench.dialog.template_report()
+        );
+        let made = bench.document().last_created_entities();
+        assert_eq!(made.len(), 2);
+        assert_eq!(leader(&bench.host, made[0]).label_style, "Invert depth");
+        assert_eq!(says(&bench, made[0]), "IL 8.50");
+
+        // The template saved again to 3 decimals: the leaders read it, one more step.
+        bench.fill("leaderTemplateText", "IL {=prop.invert - prop.depth:.3f}");
+        bench.press("leaderTemplateSave");
+        assert!(
+            bench.dialog.last_line().starts_with("LABELSTYLE SET "),
+            "{}",
+            bench.dialog.last_line()
+        );
+        assert_eq!(says(&bench, made[0]), "IL 8.500");
+        assert_eq!(says(&bench, made[1]), "IL 8.000");
+
+        // A template the leaders read is not deleted: refused in the verb's words, kept.
+        bench.draw();
+        let before = bench.steps();
+        bench.press("leaderTemplateDelete");
+        assert!(!bench.dialog.problem().is_empty());
+        assert_eq!(bench.steps(), before);
+        assert!(saved(&bench).is_some());
+    }
 }
 
 // ---- the look (the second look audit of 2026-11-16) ---------------------------------------------

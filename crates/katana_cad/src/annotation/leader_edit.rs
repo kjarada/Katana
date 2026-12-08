@@ -46,6 +46,7 @@ use katana_math::numerics::{DEG_TO_RAD, PI, TWO_PI, normalize_angle};
 
 use crate::annotation::dimension_build::AnchoredPoint;
 use crate::annotation::leader_draw::code_properties;
+use crate::annotation::leader_spread::{SpreadCount, SpreadRoom};
 
 /// What a leader's note is (the C++ `LeaderNote::Kind`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -876,6 +877,15 @@ pub struct LeadersForOptions {
     /// the tip and of a point's symbol there.
     pub length: f64,
     pub balloon: bool,
+    /// Some(gap, paper mm): the new leaders' notes kept apart from each other
+    /// and from the drawing's leaders (leader_spread.rs), in the same step.
+    pub spread: Option<f64>,
+    /// Radians: the rotation of the plan view the notes are read in, as a
+    /// sheet's plan stores it (VIEW LIST's rotation=, VIEW SET rotation=), so
+    /// that spread= measures them as that view draws them, level on its sheet
+    /// (leader_draw::build_leader_level, whose horizontal it is: the sheet
+    /// painter turns the view by minus it). 0 for a view that is not turned.
+    pub view_rotation: f64,
 }
 
 impl Default for LeadersForOptions {
@@ -885,6 +895,8 @@ impl Default for LeadersForOptions {
             angle: 0.25 * PI,
             length: 10.0,
             balloon: false,
+            spread: None,
+            view_rotation: 0.0,
         }
     }
 }
@@ -894,6 +906,8 @@ pub struct LeadersFor {
     pub made: usize,
     pub skipped: usize,
     pub first_skip: String,
+    /// With spread=: what spreading the new leaders moved and could not clear.
+    pub spread: Option<SpreadCount>,
 }
 
 impl fmt::Debug for LeadersFor {
@@ -904,6 +918,7 @@ impl fmt::Debug for LeadersFor {
             .field("made", &self.made)
             .field("skipped", &self.skipped)
             .field("first_skip", &self.first_skip)
+            .field("spread", &self.spread)
             .finish()
     }
 }
@@ -917,6 +932,147 @@ pub fn leaders_for(
     context: &LeaderContext,
 ) -> Result<LeadersFor> {
     let targets = unique(targets);
+    let plan = plan_leaders_for(model, &targets, options, scale)?;
+    let mut skipped = 0;
+    let mut first_skip = String::new();
+    let mut changes = ChangeSet::default();
+    for &id in &targets {
+        let Some(target) = model.entities.find(id) else {
+            return Err(make_error(
+                ErrorCode::NotFound,
+                "entity does not exist",
+                format!("id={id}"),
+            ));
+        };
+        let number = plan
+            .first_number
+            .map(|first| first + changes.add.len() as i64);
+        match leader_for_one(model, target, options, &plan, number, context) {
+            Ok(leader) => changes.add.push(Entity {
+                geometry: Geometry::Leader(leader),
+                layer: attributes.layer.clone(),
+                style: attributes.style.clone(),
+                color: attributes.color,
+                ..Entity::default()
+            }),
+            Err(why) => {
+                skipped += 1;
+                if first_skip.is_empty() {
+                    first_skip = why;
+                }
+            }
+        }
+    }
+    if changes.add.is_empty() {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "no leader made",
+            first_skip,
+        ));
+    }
+    let spread = match options.spread {
+        Some(gap_mm) => Some(spread_new_leaders(
+            model,
+            &mut changes,
+            scale,
+            context,
+            SpreadRoom {
+                gap: gap_mm,
+                horizontal: options.view_rotation,
+            },
+        )?),
+        None => None,
+    };
+    let made = changes.add.len();
+    Ok(LeadersFor {
+        command: command_of(
+            if options.balloon {
+                "CREATE_BALLOONS"
+            } else {
+                "CREATE_LEADERS"
+            },
+            changes,
+        ),
+        made,
+        skipped,
+        first_skip,
+        spread,
+    })
+}
+
+/// LEADER FOR's spread=: the leaders about to be made moved apart from each
+/// other and from every leader the drawing has, before the one command is
+/// made of them, measured as the command line measures a note. `room.gap` is
+/// paper millimetres here. What it moved and what it could not clear, for the
+/// reply.
+fn spread_new_leaders(
+    model: &Model,
+    changes: &mut ChangeSet,
+    scale: f64,
+    context: &LeaderContext,
+    room: SpreadRoom,
+) -> Result<SpreadCount> {
+    let gap_mm = room.gap;
+    if !(gap_mm.is_finite() && gap_mm >= 0.0) {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "spread= must be a gap of nothing or more, in paper millimetres",
+            format_exact_real(gap_mm),
+        ));
+    }
+    let mut leaders: Vec<LeaderGeometry> = changes
+        .add
+        .iter()
+        .filter_map(|entity| match &entity.geometry {
+            Geometry::Leader(leader) => Some(leader.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut fixed = Vec::new();
+    model.entities.for_each(|entity| {
+        if matches!(entity.geometry, Geometry::Leader(_)) {
+            fixed.push(entity.id);
+        }
+    });
+    let count = crate::annotation::leader_spread::spread_notes(
+        model,
+        &mut leaders,
+        &fixed,
+        scale,
+        &crate::annotation::drawing::estimated_measure(),
+        context,
+        SpreadRoom {
+            gap: katana_entity::annotation::annotation_model_size(gap_mm, scale),
+            horizontal: room.horizontal,
+        },
+    );
+    let mut spread = leaders.into_iter();
+    for entity in &mut changes.add {
+        if let Geometry::Leader(leader) = &mut entity.geometry
+            && let Some(moved) = spread.next()
+        {
+            *leader = moved;
+        }
+    }
+    Ok(count)
+}
+
+/// What LEADER FOR works out once for all its targets: where the note goes
+/// from a tip, and the number the first balloon takes when balloons are
+/// numbered.
+struct LeadersForPlan {
+    to_note: Vec2,
+    first_number: Option<i64>,
+}
+
+/// LEADER FOR's checks of what does not depend on the entity - each refused
+/// once, for all of them - and its plan.
+fn plan_leaders_for(
+    model: &Model,
+    targets: &[EntityId],
+    options: &LeadersForOptions,
+    scale: f64,
+) -> Result<LeadersForPlan> {
     if targets.is_empty() {
         return Err(Error::new(
             ErrorCode::InvalidArgument,
@@ -938,13 +1094,11 @@ pub fn leaders_for(
     }
     let to_note = Vec2::new(options.angle.cos(), options.angle.sin())
         * katana_entity::annotation::annotation_model_size(options.length, scale);
-    // What does not depend on the entity is refused once, for all of them.
     check_numbered_balloon(&options.change, options.balloon)?;
     check_leader_change(model, &options.change)?;
-    let numbered = options.balloon && options.change.note.is_none();
-    let mut first: i64 = 0;
-    if numbered {
-        first = next_balloon_number(model)?;
+    let mut first_number = None;
+    if options.balloon && options.change.note.is_none() {
+        let first = next_balloon_number(model)?;
         // Each target may take a number: the last must still be one.
         if (targets.len() - 1) as u64 > (i64::MAX - first) as u64 {
             return Err(make_error(
@@ -954,10 +1108,95 @@ pub fn leaders_for(
                 format!("from={first}"),
             ));
         }
+        first_number = Some(first);
     }
-    let mut skipped = 0;
-    let mut first_skip = String::new();
-    let mut changes = ChangeSet::default();
+    Ok(LeadersForPlan {
+        to_note,
+        first_number,
+    })
+}
+
+/// The leader LEADER FOR makes for `target` - numbered `number` when
+/// balloons are - or why it makes none: the entity offers no place, or the
+/// note would say nothing about it.
+fn leader_for_one(
+    model: &Model,
+    target: &Entity,
+    options: &LeadersForOptions,
+    plan: &LeadersForPlan,
+    number: Option<i64>,
+    context: &LeaderContext,
+) -> std::result::Result<LeaderGeometry, String> {
+    let Some(place) = leader_place_on(target, options.angle) else {
+        return Err(format!(
+            "id={} (a {}) has no place to attach a leader to",
+            target.id,
+            to_string(target.r#type())
+        ));
+    };
+    let mut leader = LeaderGeometry {
+        vertices: vec![place.point, place.point + plan.to_note],
+        tip_ref: place.r#ref,
+        ..LeaderGeometry::default()
+    };
+    if place.r#ref.point == AnchorPoint::Inside {
+        leader.arrow = ArrowHead::Dot; // ISO 128-22, leader lines
+    }
+    if options.balloon {
+        leader.callout = CalloutShape::Circle;
+    }
+    let mut change = options.change.clone();
+    change.tip = None;
+    change.hang = None;
+    if let Some(number) = number {
+        change.note = Some(LeaderNote {
+            kind: LeaderNoteKind::Text,
+            text: format!("{number}"),
+        });
+    }
+    // Checked in the plan for what does not depend on the entity, so a
+    // refusal here is a note that would say nothing about this one.
+    apply_leader_change(model, &change, &mut leader, 0, context)
+        .map_err(|error| format!("{} [{}]", error.message, error.context))?;
+    Ok(leader)
+}
+
+/// One entity of a LEADER FOR preview: what its leader would say, or why it
+/// would get none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeaderForPreviewRow {
+    pub target: EntityId,
+    /// Point, Line, ...
+    pub kind: String,
+    /// What the note would say; empty for a bare leader.
+    pub says: String,
+    /// Why the entity would get no leader; empty when it would get one.
+    pub skipped: String,
+}
+
+/// What LEADER FOR would make, made by the same code and executed by none:
+/// every target in order, `made` of them getting a leader.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeadersForPreview {
+    pub rows: Vec<LeaderForPreviewRow>,
+    pub made: usize,
+    pub skipped: usize,
+}
+
+/// LEADER FOR ... PREVIEW and the Leaders manager's Attribute Template tab:
+/// what each target's leader would say, worked out by leader_for_one as
+/// leaders_for works it out, so the preview cannot say what Make would not.
+/// Refused as leaders_for refuses what does not depend on the entity.
+pub fn preview_leaders_for(
+    model: &Model,
+    targets: Vec<EntityId>,
+    options: &LeadersForOptions,
+    scale: f64,
+    context: &LeaderContext,
+) -> Result<LeadersForPreview> {
+    let targets = unique(targets);
+    let plan = plan_leaders_for(model, &targets, options, scale)?;
+    let mut preview = LeadersForPreview::default();
     for &id in &targets {
         let Some(target) = model.entities.find(id) else {
             return Err(make_error(
@@ -966,75 +1205,101 @@ pub fn leaders_for(
                 format!("id={id}"),
             ));
         };
-        let Some(place) = leader_place_on(target, options.angle) else {
-            skipped += 1;
-            if first_skip.is_empty() {
-                first_skip = format!(
-                    "id={id} (a {}) has no place to attach a leader to",
-                    to_string(target.r#type())
-                );
+        let number = plan.first_number.map(|first| first + preview.made as i64);
+        let mut row = LeaderForPreviewRow {
+            target: id,
+            kind: String::from(to_string(target.r#type())),
+            ..LeaderForPreviewRow::default()
+        };
+        match leader_for_one(model, target, options, &plan, number, context) {
+            Ok(leader) => {
+                row.says = leader_says(model, &leader, context);
+                preview.made += 1;
             }
+            Err(why) => {
+                row.skipped = why;
+                preview.skipped += 1;
+            }
+        }
+        preview.rows.push(row);
+    }
+    Ok(preview)
+}
+
+/// One value a template can name, across the entities leaders would be made
+/// for: how many of them have it, and what the first of them says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DataValueRow {
+    pub name: String,
+    pub entities: usize,
+    pub example: String,
+}
+
+/// The values the entities offer: `read` of the `taken` entities were read
+/// (at most DATA_VALUES_READ), `offered` of those offer a place for a leader
+/// and so values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DataValues {
+    pub rows: Vec<DataValueRow>,
+    pub taken: usize,
+    pub read: usize,
+    pub offered: usize,
+}
+
+/// How many entities data_values reads: what a person scans in a list of
+/// attributes is the same for a thousand pits as for five hundred, and every
+/// surface's level is read at each.
+pub const DATA_VALUES_READ: usize = 500;
+
+/// Every value a template could name of the entities `targets` takes - each
+/// read where LEADER FOR would put the tip, the note in direction `angle` -
+/// in leader_value_rows' order, with how many have it and the first one's
+/// value: what LEADER ATTRIBUTES lists and the Attribute Template tab offers.
+/// A value only some entities have is listed with its count, since a line
+/// naming it is dropped for the rest.
+pub fn data_values(
+    model: &Model,
+    targets: &[EntityId],
+    angle: f64,
+    context: &LeaderContext,
+) -> DataValues {
+    let targets = unique(targets.to_vec());
+    let mut found = DataValues {
+        taken: targets.len(),
+        ..DataValues::default()
+    };
+    let mut first = LabelValues::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for &id in targets.iter().take(DATA_VALUES_READ) {
+        found.read += 1;
+        let Some(entity) = model.entities.find(id) else {
             continue;
         };
-        let mut leader = LeaderGeometry {
-            vertices: vec![place.point, place.point + to_note],
-            tip_ref: place.r#ref,
-            ..LeaderGeometry::default()
-        };
-        if place.r#ref.point == AnchorPoint::Inside {
-            leader.arrow = ArrowHead::Dot; // ISO 128-22, leader lines
-        }
-        if options.balloon {
-            leader.callout = CalloutShape::Circle;
-        }
-        let mut change = options.change.clone();
-        change.tip = None;
-        change.hang = None;
-        if numbered {
-            // On from the first, by the balloons made so far.
-            change.note = Some(LeaderNote {
-                kind: LeaderNoteKind::Text,
-                text: format!("{}", first + changes.add.len() as i64),
-            });
-        }
-        if let Err(error) = apply_leader_change(model, &change, &mut leader, 0, context) {
-            // Checked above for what does not depend on the entity, so this
-            // is a note that would say nothing about this one: skipped.
-            skipped += 1;
-            if first_skip.is_empty() {
-                first_skip = format!("{} [{}]", error.message, error.context);
-            }
+        let Some(place) = leader_place_on(entity, angle) else {
             continue;
+        };
+        found.offered += 1;
+        let values = katana_entity::leader_values::anchor_values(
+            entity,
+            &place.r#ref,
+            place.point,
+            code_properties(),
+            context,
+        );
+        for (name, value) in values {
+            *counts.entry(name.clone()).or_insert(0) += 1;
+            first.entry(name).or_insert(value);
         }
-        changes.add.push(Entity {
-            geometry: Geometry::Leader(leader),
-            layer: attributes.layer.clone(),
-            style: attributes.style.clone(),
-            color: attributes.color,
-            ..Entity::default()
-        });
     }
-    if changes.add.is_empty() {
-        return Err(make_error(
-            ErrorCode::InvalidArgument,
-            "no leader made",
-            first_skip,
-        ));
-    }
-    let made = changes.add.len();
-    Ok(LeadersFor {
-        command: command_of(
-            if options.balloon {
-                "CREATE_BALLOONS"
-            } else {
-                "CREATE_LEADERS"
-            },
-            changes,
-        ),
-        made,
-        skipped,
-        first_skip,
-    })
+    found.rows = leader_value_rows(&first)
+        .into_iter()
+        .map(|row| DataValueRow {
+            entities: counts.get(&row.name).copied().unwrap_or(0),
+            name: row.name,
+            example: row.text,
+        })
+        .collect();
+    found
 }
 
 /// Where leaders_for puts a leader's tip on `entity` for a note in direction

@@ -33,6 +33,9 @@
 //!                begin with - in a column (LEADER ALIGN), and the balloons numbered again
 //!                (BALLOON RENUMBER; all of them, or with "Only the balloons Apply to takes"
 //!                those).
+//! Attribute      a template built from the attributes the entities the Apply to controls take
+//! Template       carry, previewed for each of them, kept by name as a label style and made a
+//!                leader to each (LEADER FOR): template_tab.rs, whose comment says the rest.
 //! ```
 //!
 //! Apply sends only what the user CHANGED: the form remembers what it showed, and a field still
@@ -62,6 +65,11 @@
 //!                           leaderForScopeSelection ...)
 //! leaderForScopeReport      what the scope took: the verb's scope record
 //! leaderArrangeScope...     the same for Arrange (prefix "leaderArrange")
+//! leaderTemplateScope...    the same for Attribute Template (prefix "leaderTemplate"); the tab's
+//!                           own: leaderTemplateSaved, Name, Save, Delete, Text, the builder's
+//!                           Calculate, Add ... NewLine, Format, End, Check, Attributes, Preview,
+//!                           PreviewNote, Live, Angle, Length, Taken, Report, and the footer's
+//!                           leaderTemplateMake
 //! balloonRenumberScoped     renumber only the balloons the scope takes
 //! leaderLine                the line the last action ran (read-only)
 //! ```
@@ -121,6 +129,9 @@ use crate::shell::DialogFrame;
 use crate::shell::dialog;
 use crate::survey::survey_dialogs::{hidden, offstage};
 use crate::theme::palette;
+
+mod template_tab;
+use template_tab::{TemplatePressed, TemplateTab};
 
 const DIALOG: &str = "leaderManagerDialog";
 const TITLE: &str = "Leaders";
@@ -234,6 +245,22 @@ fn ends_in_open_expression(note: &str) -> bool {
         i += 1;
     }
     in_field && expression_from.is_some_and(|from| !note[from.min(note.len())..].contains(':'))
+}
+
+/// "{name}" put at the end of `note` - or, while it ends inside an expression field it has opened,
+/// the name alone, after a blank unless it follows "=", "(" or a blank: what a double-clicked value
+/// puts into any note or template of the manager.
+fn insert_value_name(note: &mut String, name: &str) {
+    if ends_in_open_expression(note) {
+        if !note.ends_with(['=', '(', ' ']) {
+            note.push(' ');
+        }
+        note.push_str(name);
+        return;
+    }
+    note.push('{');
+    note.push_str(name);
+    note.push('}');
 }
 
 // ---- the lines the dialog hands to the executor -----------------------------------------------
@@ -383,6 +410,26 @@ pub fn leaders_for_line(
     angle_degrees: f64,
     length_millimetres: f64,
 ) -> Result<String> {
+    leaders_for_line_spread(
+        balloon,
+        scope,
+        change,
+        angle_degrees,
+        length_millimetres,
+        None,
+    )
+}
+
+/// The same with `spread=<gap mm>` when `spread` is Some: the notes made kept apart from each
+/// other and from the drawing's leaders, in the same step (cad's leader_spread).
+pub fn leaders_for_line_spread(
+    balloon: bool,
+    scope: &str,
+    change: &LeaderChange,
+    angle_degrees: f64,
+    length_millimetres: f64,
+    spread: Option<f64>,
+) -> Result<String> {
     if scope.trim().is_empty() {
         return Err(Error::new(
             ErrorCode::InvalidArgument,
@@ -396,12 +443,30 @@ pub fn leaders_for_line(
         ));
     }
     let words = leader_option_words(change)?;
+    let spread = spread.map_or_else(String::new, |gap| {
+        format!(" spread={}", format_exact_real(gap))
+    });
     // The options first: a WHERE in the scope's words takes every key=value after it.
     Ok(format!(
-        "{}{words} angle={} length={} {}",
+        "{}{words} angle={} length={}{spread} {}",
         if balloon { "BALLOON FOR" } else { "LEADER FOR" },
         format_exact_real(angle_degrees),
         format_exact_real(length_millimetres),
+        scope.trim()
+    ))
+}
+
+/// LEADER SPREAD <scope> [gap=mm]: the notes of the leaders the scope takes kept apart.
+pub fn leaders_spread_line(scope: &str, gap_millimetres: f64) -> Result<String> {
+    if scope.trim().is_empty() {
+        return Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "say which leaders to keep apart",
+        ));
+    }
+    Ok(format!(
+        "LEADER SPREAD gap={} {}",
+        format_exact_real(gap_millimetres),
         scope.trim()
     ))
 }
@@ -662,16 +727,7 @@ impl NoteForm {
     /// expression field it has opened ("{=prop.width * "), the name alone, so an expression is
     /// built by double-clicking its values and typing what goes between them.
     fn insert_field(&mut self, name: &str) {
-        if ends_in_open_expression(&self.note) {
-            if !self.note.ends_with(['=', '(', ' ']) {
-                self.note.push(' ');
-            }
-            self.note.push_str(name);
-            return;
-        }
-        self.note.push('{');
-        self.note.push_str(name);
-        self.note.push('}');
+        insert_value_name(&mut self.note, name);
     }
 
     fn set_values(&mut self, rows: &[katana_cad::annotation::leader_edit::LeaderValueRow]) {
@@ -891,6 +947,9 @@ pub enum Tab {
     Leader = 0,
     ForSelection = 1,
     Arrange = 2,
+    /// Attribute Template: a template built from the data's attributes, kept by name and made a
+    /// leader to each entity taken (template_tab.rs).
+    Template = 3,
 }
 
 /// What a button asked for, done after the frame drew it.
@@ -905,6 +964,8 @@ enum Pressed {
     Make,
     Align,
     Renumber,
+    Spread,
+    TemplateMake,
     Close,
 }
 
@@ -919,7 +980,12 @@ const BODY_WIDTH: f32 = 950.0;
 const VALUE_HEADERS: [&str; 2] = ["Name", "Value here"];
 
 /// What each tab drawn off the stage is kept apart by (`body`), in the tabs' order.
-const TAB_SALTS: [&str; 3] = ["leaderTabLeader", "leaderTabFor", "leaderTabArrange"];
+const TAB_SALTS: [&str; 4] = [
+    "leaderTabLeader",
+    "leaderTabFor",
+    "leaderTabArrange",
+    "leaderTabTemplate",
+];
 
 /// The width of the Leader tab's list of leaders: its rows span it, and the form has the rest of
 /// the body - a leader's line ("#12 IL 10.50") and the scope toggle's words with room to spare.
@@ -1003,6 +1069,8 @@ pub struct LeaderManagerDialog {
     for_angle: f64,
     for_length: f64,
     for_balloon: bool,
+    /// Make for Selection keeps the notes apart (spread=).
+    for_spread: bool,
     for_report: String,
 
     // Arrange
@@ -1019,6 +1087,9 @@ pub struct LeaderManagerDialog {
     /// number (`update_arrange_ready`): each greys with nothing to act on.
     align_ready: bool,
     renumber_ready: bool,
+
+    // Attribute Template
+    template: TemplateTab,
 
     pressed: Option<Pressed>,
     /// Set by the document when the drawing is replaced (File > New, Open): the next refresh
@@ -1126,6 +1197,7 @@ impl LeaderManagerDialog {
             for_angle: spin_value(&FOR_ANGLE, for_options.angle * RAD_TO_DEG),
             for_length: spin_value(&FOR_LENGTH, for_options.length),
             for_balloon: false,
+            for_spread: false,
             for_report: String::new(),
             arrange_scope: scope("leaderArrange"),
             align_use_x: false,
@@ -1138,6 +1210,7 @@ impl LeaderManagerDialog {
             arrange_report: String::new(),
             align_ready: false,
             renumber_ready: false,
+            template: TemplateTab::new(scope("leaderTemplate")),
             pressed: None,
             replaced,
             _replaced_registration,
@@ -1163,14 +1236,19 @@ impl LeaderManagerDialog {
     /// Brings `tab` to the front, with the views open now in the scopes' lists: they come and go
     /// without the drawing changing.
     pub fn show_tab(&mut self, tab: Tab) {
+        self.reload_scope_views();
+        self.tab = tab as usize;
+    }
+
+    fn reload_scope_views(&mut self) {
         for scope in [
             &mut self.list_scope,
             &mut self.for_scope,
             &mut self.arrange_scope,
+            &mut self.template.scope,
         ] {
             scope.reload_views();
         }
-        self.tab = tab as usize;
     }
 
     /// The "Which leaders..." controls, the For Selection tab's and Arrange's: the shared
@@ -1185,6 +1263,11 @@ impl LeaderManagerDialog {
 
     pub fn arrange_scope_mut(&mut self) -> &mut ScopeFilterWidget {
         &mut self.arrange_scope
+    }
+
+    /// The Attribute Template tab's Apply to / Only those that match controls.
+    pub fn template_scope_mut(&mut self) -> &mut ScopeFilterWidget {
+        &mut self.template.scope
     }
 
     fn shown_leader<'d>(&self, document: &'d Document) -> Option<&'d LeaderGeometry> {
@@ -1251,9 +1334,11 @@ impl LeaderManagerDialog {
                 &mut self.list_scope,
                 &mut self.for_scope,
                 &mut self.arrange_scope,
+                &mut self.template.scope,
             ] {
                 scope.reload(model);
             }
+            self.template.fill_saved(document);
             self.fill_styles(model);
             self.fill_list(document);
             // A surface or an alignment made or gone is offered, or no longer.
@@ -1310,6 +1395,7 @@ impl LeaderManagerDialog {
                 }
             }
             self.update_for_preview(document);
+            self.template.update(document);
         }
     }
 
@@ -2469,12 +2555,14 @@ impl LeaderManagerDialog {
         };
         let options = self.for_options(host.document());
         // The options first, then the scope: a WHERE takes every key=value after it.
-        let line = leaders_for_line(
+        let line = leaders_for_line_spread(
             options.balloon,
             &scope,
             &options.change,
             self.for_angle,
             self.for_length,
+            self.for_spread
+                .then_some(katana_cad::annotation::leader_spread::DEFAULT_GAP_MM),
         );
         let mut outcome = VerbOutcome::default();
         if !self.submit(host, line, Some(&mut outcome)) {
@@ -2498,6 +2586,64 @@ impl LeaderManagerDialog {
     /// What the last Make for Selection made, as LEADER FOR replies.
     pub fn for_report(&self) -> &str {
         &self.for_report
+    }
+
+    // ---- Attribute Template --------------------------------------------------------------------
+
+    /// Make Leaders: LEADER FOR with the template - or the saved one, read live - for what the
+    /// Attribute Template scope takes, in one step. What was made is selected, as For Selection's.
+    pub fn make_template_leaders(&mut self, host: &mut dyn Host) -> bool {
+        self.template.report.clear();
+        self.template.scope_report.clear();
+        let line = self.template.make_line(host.document());
+        let mut outcome = VerbOutcome::default();
+        if !self.submit(host, line, Some(&mut outcome)) {
+            return false;
+        }
+        self.template.scope_report = scope_line_of(&outcome.reply);
+        self.template.report = for_report_of(&outcome.reply);
+        let made = record_with(&outcome.reply, "skipped")
+            .map_or_else(|| String::from("0"), |record| made_by(&record));
+        if made != "0" {
+            let document = host.document_mut();
+            let created = document.last_created_entities();
+            document.selection_mut().set(created);
+        }
+        true
+    }
+
+    /// Save: the template kept by its name, a label style (LABELSTYLE NEW, or SET for one of that
+    /// name), and chosen as the saved template.
+    pub fn save_template(&mut self, host: &mut dyn Host) -> bool {
+        let line = self.template.save_line(host.document());
+        if !self.submit(host, line, None) {
+            return false;
+        }
+        let name = String::from(self.template.name.trim());
+        self.template.choose_saved(host.document(), &name);
+        self.template.update(host.document());
+        true
+    }
+
+    /// Delete: the saved template chosen (LABELSTYLE DELETE), refused while something reads it.
+    pub fn delete_template(&mut self, host: &mut dyn Host) -> bool {
+        let line = self.template.delete_line();
+        if !self.submit(host, line, None) {
+            return false;
+        }
+        self.template.fill_saved(host.document());
+        self.template.update(host.document());
+        true
+    }
+
+    /// A value double-clicked in the Attribute Template tab's attributes table.
+    pub fn insert_template_value(&mut self, document: &Document, name: &str) {
+        self.template.insert_value(document, name);
+    }
+
+    /// What the last Make Leaders made, as LEADER FOR replies.
+    pub fn template_report(&self) -> &str {
+        &self.template.report
     }
 
     // ---- Arrange ------------------------------------------------------------------------------
@@ -2528,6 +2674,40 @@ impl LeaderManagerDialog {
         }
         if let Some(record) = record_with(&outcome.reply, "leaders") {
             self.arrange_report = format!("aligned={}", record.value("leaders").unwrap_or("0"));
+        }
+        true
+    }
+
+    /// Spread Overlapping Notes: LEADER SPREAD of what the Arrange scope takes - each note that
+    /// sits on another note or leader line moved clear, the tips staying - as one step.
+    pub fn spread_selection(&mut self, host: &mut dyn Host) -> bool {
+        let scope = match self.arrange_scope.verb_words() {
+            Ok(scope) => scope,
+            Err(error) => {
+                self.report(&Err(error));
+                return false;
+            }
+        };
+        let line = leaders_spread_line(
+            &scope,
+            katana_cad::annotation::leader_spread::DEFAULT_GAP_MM,
+        );
+        let mut outcome = VerbOutcome::default();
+        if !self.submit(host, line, Some(&mut outcome)) {
+            return false;
+        }
+        if let Some(record) = record_with(&outcome.reply, "moved") {
+            self.arrange_report = format!(
+                "spread={} moved={} overlapping={} onnotes={}",
+                record.value("leaders").unwrap_or("0"),
+                record.value("moved").unwrap_or("0"),
+                record.value("overlapping").unwrap_or("0"),
+                record.value("onnotes").unwrap_or("0")
+            );
+            // The notes it could not clear, to be dragged by hand.
+            if let Some(still) = record.value("still") {
+                self.arrange_report.push_str(&format!(" still={still}"));
+            }
         }
         true
     }
@@ -2646,7 +2826,22 @@ impl LeaderManagerDialog {
             Some(Pressed::Renumber) => {
                 self.renumber_balloons(host);
             }
+            Some(Pressed::Spread) => {
+                self.spread_selection(host);
+            }
+            Some(Pressed::TemplateMake) => {
+                self.make_template_leaders(host);
+            }
             Some(Pressed::Close) => closed = true,
+            None => {}
+        }
+        match self.template.pressed.take() {
+            Some(TemplatePressed::Save) => {
+                self.save_template(host);
+            }
+            Some(TemplatePressed::Delete) => {
+                self.delete_template(host);
+            }
             None => {}
         }
         !closed
@@ -2656,17 +2851,11 @@ impl LeaderManagerDialog {
         // One width on every tab, so the dialog does not change size as they are turned; the
         // fields fill their form rows (shell::dialog::labelled).
         ui.set_width(BODY_WIDTH);
-        let titles = ["Leader", "For Selection", "Arrange"];
+        let titles = ["Leader", "For Selection", "Arrange", "Attribute Template"];
         let before = self.tab;
         controls::tabs(ui, "leaderTabs", &titles, &mut self.tab);
         if self.tab != before {
-            for scope in [
-                &mut self.list_scope,
-                &mut self.for_scope,
-                &mut self.arrange_scope,
-            ] {
-                scope.reload_views();
-            }
+            self.reload_scope_views();
         }
         // The strip's own rule parts it from the page (a separator under it drew a second).
         let document = host.document();
@@ -2678,7 +2867,7 @@ impl LeaderManagerDialog {
         let tallest_id = ui.id().with("leaderTallestTab");
         let tallest = layout::last_height(ui, tallest_id).unwrap_or(0.0);
         let mut measured: f32 = 0.0;
-        let front = self.tab.min(2);
+        let front = self.tab.min(3);
         ui.vertical(|ui| {
             ui.set_min_height(tallest);
             for (at, salt) in TAB_SALTS.iter().enumerate() {
@@ -2686,7 +2875,8 @@ impl LeaderManagerDialog {
                     let page = ui.vertical(|ui| match at {
                         0 => self.leader_tab(ui, document),
                         1 => self.for_tab(ui, document),
-                        _ => self.arrange_tab(ui),
+                        2 => self.arrange_tab(ui),
+                        _ => self.template.ui(ui, document),
                     });
                     measured = measured.max(page.response.rect.height());
                 };
@@ -3312,6 +3502,14 @@ impl LeaderManagerDialog {
                         )
                         .changed();
                     });
+                    form.under(|ui| {
+                        check(
+                            ui,
+                            "leaderForSpread",
+                            "Keep the notes apart (each moved clear of the others; tips stay)",
+                            &mut self.for_spread,
+                        );
+                    });
                 });
                 layout::quiet_label(
                     ui,
@@ -3487,6 +3685,7 @@ impl LeaderManagerDialog {
         let (freeze, detach) = (self.freeze_enabled, self.detach_enabled);
         let apply = self.apply_enabled;
         let make = self.for_takes_any;
+        let template_ready = self.template.ready;
         let (align, renumber) = (self.align_ready, self.renumber_ready);
         let (freeze_tip, detach_tip) = (self.freeze_tip.clone(), self.detach_tip.clone());
         let (left, (closed, primary)) = dialog::button_row(
@@ -3543,7 +3742,28 @@ impl LeaderManagerDialog {
                         })
                         .inner
                         .then_some(Pressed::Make),
+                    3 => ui
+                        .add_enabled_ui(template_ready, |ui| {
+                            controls::primary(ui, "leaderTemplateMake", "Make Leaders")
+                                .on_hover_text(
+                                    "A leader with this template to each entity the Apply to \
+                                     controls take, as one undo step (LEADER FOR)",
+                                )
+                                .clicked()
+                        })
+                        .inner
+                        .then_some(Pressed::TemplateMake),
                     _ => {
+                        let spread = ui
+                            .add_enabled_ui(align, |ui| {
+                                button(ui, "leaderSpread", "Spread Overlapping Notes")
+                                    .on_hover_text(
+                                        "Move each note that sits on another note or leader line \
+                                         clear of it, the tips staying (LEADER SPREAD)",
+                                    )
+                                    .clicked()
+                            })
+                            .inner;
                         let renumbered = ui
                             .add_enabled_ui(renumber, |ui| {
                                 button(ui, "balloonRenumber", "Renumber Balloons")
@@ -3563,8 +3783,10 @@ impl LeaderManagerDialog {
                             .inner;
                         if aligned {
                             Some(Pressed::Align)
+                        } else if renumbered {
+                            Some(Pressed::Renumber)
                         } else {
-                            renumbered.then_some(Pressed::Renumber)
+                            spread.then_some(Pressed::Spread)
                         }
                     }
                 };

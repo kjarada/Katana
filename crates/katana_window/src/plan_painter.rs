@@ -58,7 +58,7 @@ use katana_cad::annotation::drawing::Drawing;
 use katana_cad::annotation::label_layout::{
     LabelLayoutOptions, append_dimension_keep_out, append_keep_out, append_linework, layout_labels,
 };
-use katana_cad::annotation::leader_draw::build_leader;
+use katana_cad::annotation::leader_draw::build_leader_level;
 use katana_cad::annotation::leader_presets::leader_context;
 use katana_cad::annotation::text_layout::layout_text_entity;
 use katana_cad::bim::bim_object::{BimModel, bim_model};
@@ -2295,12 +2295,14 @@ impl<'p> PlanPainter<'p> {
                 self.options.annotation_scale,
                 &measure,
             )),
-            Geometry::Leader(leader) => Some(build_leader(
+            // Level on the sheet in a turned view, as a label is.
+            Geometry::Leader(leader) => Some(build_leader_level(
                 model,
                 leader,
                 self.options.annotation_scale,
                 &measure,
                 self.leader_context(),
+                -self.frame.rotation,
             )),
             _ => None,
         };
@@ -2891,12 +2893,13 @@ impl<'p> PlanPainter<'p> {
                     layout_text_entity(model, text, self.options.annotation_scale, &measure).extent
                 }),
                 Geometry::Leader(leader) => Some(
-                    build_leader(
+                    build_leader_level(
                         model,
                         leader,
                         self.options.annotation_scale,
                         &measure,
                         self.leader_context(),
+                        -self.frame.rotation,
                     )
                     .extent,
                 ),
@@ -3022,12 +3025,13 @@ impl<'p> PlanPainter<'p> {
             // Labels are placed together by draw_labels, not one at a time.
             Geometry::Label(_) => {}
             Geometry::Leader(leader) => {
-                let drawing = build_leader(
+                let drawing = build_leader_level(
                     self.annotation_model(),
                     leader,
                     self.options.annotation_scale,
                     &self.annotation_fonts.measure(),
                     self.leader_context(),
+                    -self.frame.rotation,
                 );
                 self.draw_annotation(&drawing);
             }

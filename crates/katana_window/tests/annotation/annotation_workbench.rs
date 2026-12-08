@@ -101,11 +101,14 @@ mod leader_manager {
         }
         letters.sort();
         letters.dedup();
-        assert_eq!(letters.len(), 5, "every item its own letter");
+        // Annotate, Leader, Aligned Dimension and the manager's four entries: one more since
+        // Attribute Leaders... came (2026-12-08).
+        assert_eq!(letters.len(), 6, "every item its own letter");
         for name in [
             "annotateLeaders",
             "annotateLeadersForSelection",
             "annotateArrangeLeaders",
+            "annotateAttributeLeaders",
         ] {
             assert!(names.iter().any(|listed| listed == name), "{name}");
         }
@@ -115,6 +118,7 @@ mod leader_manager {
         for (name, tab) in [
             ("annotateArrangeLeaders", "Arrange"),
             ("annotateLeadersForSelection", "For Selection"),
+            ("annotateAttributeLeaders", "Attribute Template"),
             ("annotateLeaders", "Leader"),
         ] {
             window

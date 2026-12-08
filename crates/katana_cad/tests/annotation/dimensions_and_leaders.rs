@@ -11,7 +11,7 @@ use katana_cad::annotation::dimension_build::{
     ordinate_dimension,
 };
 use katana_cad::annotation::drawing::{TextFace, TextMeasure, estimated_measure};
-use katana_cad::annotation::leader_draw::build_leader;
+use katana_cad::annotation::leader_draw::{build_leader, build_leader_level};
 use katana_cad::dimension_draw::build_dimension;
 use katana_entity::annotation::DEFAULT_ANNOTATION_SCALE;
 use katana_entity::text_block::character_count;
@@ -318,6 +318,40 @@ mod leader_draw {
             Some(Point2::new(-12.5, 10.0))
         );
         assert!(left.texts[0].origin.x < -12.5);
+    }
+
+    #[test]
+    fn in_a_turned_view_the_note_reads_along_the_sheets_horizontal() {
+        let model = Model::default();
+        let measure: TextMeasure =
+            Arc::new(|line: &str, _face: &TextFace| 0.5 * character_count(line) as f64);
+        let context = LeaderContext::default();
+        let geometry = leader(vec![Point2::new(0.0, 0.0), Point2::new(10.0, 10.0)], "AB");
+        // Not turned: exactly what build_leader draws.
+        assert_eq!(
+            build_leader_level(&model, &geometry, 1000.0, &measure, &context, 0.0),
+            build_leader(&model, &geometry, 1000.0, &measure, &context)
+        );
+        // A view turned a quarter clockwise: the sheet's horizontal runs up the model's y. The
+        // last leg heads that way, so the 2.5 m landing goes up from the bend and the note
+        // reads up the page of the model, level on the sheet.
+        let up = 0.5 * std::f64::consts::PI;
+        let turned = build_leader_level(&model, &geometry, 1000.0, &measure, &context, up);
+        let end = turned.strokes[0].last().copied().unwrap_or_default();
+        near(end.x, 10.0, 1e-12);
+        near(end.y, 12.5, 1e-12);
+        assert_eq!(turned.texts.len(), 1);
+        near(turned.texts[0].rotation, up, 1e-12);
+        assert!(turned.texts[0].origin.y > 12.5, "{:?}", turned.texts[0]);
+        // Turned the other way, the sheet's horizontal runs down the model's y: the landing still
+        // goes the way the leg points, and the note, reading down, ends at it (right-justified),
+        // so it starts beyond.
+        let down = build_leader_level(&model, &geometry, 1000.0, &measure, &context, -up);
+        let end = down.strokes[0].last().copied().unwrap_or_default();
+        near(end.x, 10.0, 1e-12);
+        near(end.y, 12.5, 1e-12);
+        near(down.texts[0].rotation, -up, 1e-12);
+        assert!(down.texts[0].origin.y > 12.5 + 1.25, "{:?}", down.texts[0]);
     }
 
     #[test]

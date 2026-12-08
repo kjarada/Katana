@@ -508,6 +508,25 @@ direction is present; old plain and smart leaders retain their existing
 versions and byte layouts. Tests pin the new bytes and reject a truncated
 angle (`docs/model.md`, "The kinds appended since").
 
+**A note reads level on the sheet in a turned view**
+(`katana_cad::annotation::leader_draw::build_leader_level`). The plan
+painter - the window's view and every sheet's viewport - draws a leader with
+the sheet's horizontal (minus its frame's rotation, what it gives the label
+placer; on a sheet that is the plan's own `rotation`, since the sheet painter
+turns the view by minus it), so its landing and note run level on the sheet, to whichever side
+the last leg points along it; `build_leader` is the view that is not turned,
+and draws exactly what it drew before. Found on 2026-12-08, plotting a field
+file's services on sheets that `GENERATE fit alignment=` turned about 60
+degrees to follow a road: every note was on that slant. Labels already read
+level so (`LabelLayoutOptions::horizontal`). A leader with its own landing
+angle keeps it, as an imported drafting leader asks. Spreading measures
+notes the same way when told the view's turn: `viewrotation=deg` on `LEADER
+SPREAD` and `LEADER FOR`, the `rotation` a `VIEW LIST` gives for the sheet's
+plan (`rotation=-60.068488` on the field file's strips), taken as is. **Rejected:** a text angle stored on the leader, which a person would
+have to set again whenever the sheet's view turned, and which is wrong in
+every other view of the drawing. The DXF export, which has no view, writes
+the note level in the model.
+
 ### Moving and framing existing leaders
 
 Select a leader in the plan view to expose square grips on its free arrow
@@ -828,6 +847,91 @@ so `BALLOON` or `BALLOON FOR` with no note and `callout=box` or `none` is
 refused rather than make a number that would be given again
 (`leader_edit::a_numbered_balloon_is_a_circle_so_its_number_is_counted`).
 
+### Attribute leaders: a template built from the data, then applied
+
+Built on 2026-12-08 at the owner's request for "the attribute leader to have
+a GUI so I can build a template then apply the template to data". Nothing
+new is stored and nothing makes leaders but `LEADER FOR`; what was added is
+the way to build and check a template against the data before making them:
+
+* **`LEADER ATTRIBUTES id... | <scope>`** lists every value a template can
+  name across the entities taken - each read where `LEADER FOR` would put
+  the tip (`leader_edit::data_values`) - with how many have it and the first
+  one's value: `value name=prop.invert entities=2 example=10.250`. A value
+  only some have is listed with its count, since a line naming it is
+  dropped for the rest. It reads at most 500 entities (`DATA_VALUES_READ`:
+  each reads every surface's level too) and says `read=` of `entities=`.
+* **`LEADER FOR ... PREVIEW`** says what each entity's leader would say, or
+  why it would get none, and makes nothing. It is worked out by the very
+  step `LEADER FOR` makes each leader with (`leader_edit::leader_for_one`,
+  shared by `leaders_for` and `preview_leaders_for`), so a preview cannot
+  say what Make would not. `PREVIEW` is a word anywhere in the line but the
+  one after `LAYERS`, which names a layer, even one called preview.
+* **A template is kept by name as a label style** (`LABELSTYLE NEW name
+  kind=point text="..."`), and `LEADER FOR ... labelstyle=name` makes leaders
+  that keep reading it, so saving the template again updates them all.
+  Rejected: a template library of its own - a second named table, saved,
+  undone and refused-while-in-use its own way, where a label style already
+  is all of that and is what a leader reads. The cost: a label style has a
+  kind, and its template is checked against that kind's values, so a
+  template naming what only a leader has (`type`, `vertices`, a surface) is
+  made with but cannot be saved; the window says so.
+
+In the window, Annotate > **Attribute Leaders...** (`annotateAttributeLeaders`)
+opens the Leaders manager on its **Attribute Template** tab ("In the window").
+
+### Keeping notes apart
+
+Built on 2026-12-08 for the owner's "make sure the leaders don't overlap",
+found missing in a run from a raw field file to plans: 366 utility points a
+few metres apart along a road, and `LEADER FOR`'s notes - every one the same
+direction and distance from its tip - written over one another, which
+`LEADER ALIGN` (a column) could not undo.
+
+**`LEADER SPREAD id... | <scope> [gap=mm]`** and **`LEADER FOR ...
+spread=on|<gap mm>`** keep notes apart (`crates/katana_cad/src/annotation/leader_spread.rs`,
+`spread_notes`, shared by both). The leaders are taken in order; a note
+already clear of the notes and leader lines placed before it - and of every
+leader not being spread, which does not move - stays; one that is not has
+its note end tried on a ring around the vertex before it, sixteen directions
+starting with its own, at 1 to 12 times its own distance (eight directions
+out to 4 times left 22 of a field file's 50 service notes overlapping at
+1:500, in the clusters at the corridor's ends), and takes the first
+place where its note meets no note and no leader line and its line crosses
+no note. With none clear it takes the place that meets the fewest, a note
+lying on a note weighing more than any number of lines through notes (a
+hidden word is worse than a line to follow past), and is
+counted. The tip never moves, so what a note reads is what it read. One undo
+step; nothing moved is no step. Reply: `spread leaders=5 moved=3
+overlapping=1 onnotes=0 gap=1 still=12`, led by the scope's record;
+`overlapping=` is never hidden, `onnotes=` says how many of those still lie
+on another's note (the rest only have a leader line through one, which a
+reader follows past), and `still=` names them, by id, for a person (the
+Arrange tab's report shows them) or an agent to move by hand. On the field
+file's services - boxed one-line notes for the 39 runs of 2 m or more, at
+1:250, spread for the strips' plans turned -60.07 degrees - 26 of the 39
+moved, none left on another's note (`onnotes=0`), and 11 with a leader line
+through another's box, all in the junction where some 30 services meet. A note is measured as the leader draws it at the annotation scale,
+with the command line's estimated text measure; `gap=` (paper mm, 1 by
+default: more than the estimate is off by on the window's fonts at 2.5 mm
+text) is the clearance. `spread=` on `LEADER FOR` spreads the leaders it
+makes, in its one step, against each other and the drawing's leaders, and
+its reply adds `moved=` and `overlapping=`; `spread=0` is apart with no gap,
+not off.
+
+Decisions: greedy and in id order, so a drawing spreads the same way every
+time and each note's move can be said; **rejected**, a global optimiser,
+which moves notes nobody asked to move and could not say why each went
+where it did. Notes are kept off leader lines as well as off notes: a note
+across another leader's line reads as belonging to it. Labels and
+linework are not obstacles yet ("Not yet").
+
+In the window: **Spread Overlapping Notes** (`leaderSpread`) on the Arrange
+tab, over what its Apply to controls take; **Keep the notes apart**
+(`leaderForSpread`, off) on For Selection; and on the Attribute Template tab
+(`leaderTemplateSpread`, on, since a template applied to many entities is
+where notes crowd).
+
 ### Arranging them
 
 `LEADER ALIGN id id... | <scope> [x=] [spacing=mm]` lines the notes up in a
@@ -951,6 +1055,9 @@ as a reply writes it (`katana_core::text::unescape_typed`, the sheet verbs' read
 | `LEADER LIST [id... \| <scope>] [target=id]`, `SET id... \| <scope> tip= at= ...`, `ATTACH id p`, `DETACH`, `FREEZE` (ids or a scope) | `id=26 layer=0 vertices=2 tip=10,10 target=12 anchor=position smart=yes template=... arrow=ClosedFilled callout=none text=...` |
 | `LEADER PROP id \| <scope> SET key value [type] \| DELETE key` | `leader=26 target=12 property=invert text="IL 10.500"`; over a scope its record adds `entities=2 skipped=1` |
 | `LEADER FOR id... \| <scope>`, `BALLOON FOR` | `created leaders=4 ids=7,8,9,10 skipped=1` (led by `scope=... matched=N` over a scope) |
+| `LEADER FOR ... PREVIEW` | `preview leaders=2 skipped=1`, then `would target=7 type=Point says="IL 10.25"` or `skip target=9 type=Point why="..."` for each entity; nothing is made, no step |
+| `LEADER ATTRIBUTES id... \| <scope> [angle=deg]` | `attributes entities=3 read=3 offered=3 values=12`, then `value name=prop.invert entities=2 example=10.250` for each value a template can name |
+| `LEADER SPREAD id... \| <scope> [gap=mm] [viewrotation=deg]`, `LEADER FOR ... spread=on\|mm [viewrotation=deg]` | `spread leaders=5 moved=3 overlapping=1 onnotes=0 gap=1 still=12` (led by the scope's record; `onnotes=` how many of the overlapping still lie on a note, the rest only have a line through one; `still=` only when a note could not be cleared); FOR's `created leaders=5 ... moved=3 overlapping=0 onnotes=0` |
 | `LEADER ALIGN id... \| <scope> [x= spacing=mm]`, `BALLOON RENUMBER [<scope>] [start= order=id\|x\|y]` | `aligned leaders=3 x=22 spacing=4`, `balloons=3 renumbered=3` |
 
 `TS`, `LS`, `MT` and `LE` are aliases. `LABEL` of many entities, `AUTOLABEL
@@ -1097,12 +1204,13 @@ A double click on a label in the plan view opens Edit Label on it
 triggers `annotateEditText` for a text; `docs/desktop.md`, "Double click to
 edit").
 
-**Leaders.** Under the Annotate menu's tools, three entries open the Leaders
+**Leaders.** Under the Annotate menu's tools, four entries open the Leaders
 manager (`LeaderManagerDialog`, `crates/katana_window/src/annotation/leader_manager.rs`,
 the dialog `leaderManagerDialog`) on one of its tabs: **Leaders...**
 (`annotateLeaders`), **Leaders for Selection...**
-(`annotateLeadersForSelection`) and **Arrange Leaders and Balloons...**
-(`annotateArrangeLeaders`), each given a menu letter the tools have not taken
+(`annotateLeadersForSelection`), **Arrange Leaders and Balloons...**
+(`annotateArrangeLeaders`) and **Attribute Leaders...**
+(`annotateAttributeLeaders`), each given a menu letter the tools have not taken
 (`AnnotationWorkbench::add_leader_actions`). It is the smart leaders' front end
 and changes NOTHING itself: every button builds the `LEADER` or `BALLOON` line a
 person would type - shown as it ran in the read-only `leaderLine` - and hands
@@ -1234,6 +1342,29 @@ names are what the headless tests and shortcuts know it by.
   from a number, as made, across or down (`BALLOON RENUMBER`); numbering
   that changes nothing is no step
   (`leader_manager::arrange_aligns_the_selected_notes_and_renumbers_the_balloons`).
+* **Attribute Template** (`crates/katana_window/src/annotation/leader_manager/template_tab.rs`;
+  "Attribute leaders" above): build a template from the data and make a
+  leader with it to each entity the Apply to / Only those that match controls
+  take (`leaderTemplate...`, the selection to begin with). The **Template**
+  field, with buttons that add an expression's pieces - **Calculate {=**,
+  `+ - x /`, brackets, **& join**, **' ' blank**, **New line**, and **End
+  field }** with the format chosen (as it is, 0 to 3 decimals, upper or
+  lower case); the **Attributes** table, every value across the entities
+  taken with how many have it ("2 of 3") and an example, a double-click
+  putting it in - as a bare name inside an open `{=`; the **Preview** table,
+  what each entity's leader would say or why it gets none, with "2 would get
+  a leader, 1 would not" (the first 200 entities: each is worked out in
+  full); the check, in the template's own words. **Saved template** offers
+  the drawing's label styles: choosing one loads its template; **Save** keeps
+  the template by the name in **Save as** (`LABELSTYLE NEW name kind=...`,
+  the first kind - point, segment, arc, area, chainage - whose check takes
+  it, or `LABELSTYLE SET` for a name already saved), **Delete** removes the
+  one chosen (refused while a leader reads it). **Make Leaders**, the footer's
+  primary, runs `LEADER FOR ... angle= length= <scope>` - with
+  `labelstyle=name` while the template is the saved one and **Leaders keep
+  reading the saved template** is ticked, else `template="..."` - and
+  selects what it made
+  (`leader_manager::the_attribute_template_tab_builds_keeps_and_applies_a_template_to_the_data`).
 
 **Preset leaders** (2026-10-15). Six tools of the catalogue's Annotate
 category, group Leaders (`crates/katana_cad/src/tools/annotate_leader_presets.rs`):
@@ -1374,7 +1505,7 @@ it skipped dimensions, and so does the archive exporter.
 | `crates/katana_cad/tests/annotation/label_layout.rs` | the placer: collisions, scale, suppression, displacement with leaders, order independence, priority, keep-out of lines and of annotation, area labels, dragged labels, chainage ticks |
 | `crates/katana_cad/tests/custedit/associative.rs` | following moves, stretches, radii and intersections, erasing, locked layers; one undo step each |
 | `crates/katana_cad/tests/annotation/auto_label.rs` | rule matching, one step, re-runs, clearing, chainage rules, the default styles |
-| `crates/katana_cad/tests/annotation/dimensions_and_leaders.rs` | every kind built and drawn, paper-sized styles, chains, leaders and callouts |
+| `crates/katana_cad/tests/annotation/dimensions_and_leaders.rs` | every kind built and drawn, paper-sized styles, chains, leaders and callouts; a leader's note level on the sheet of a turned view, and exactly as before in one that is not turned |
 | `crates/katana_cad/tests/annotation_drawing_verbs/annotation_verbs.rs` | every verb and its reply, undo as one step |
 | `crates/katana_cad/tests/annotation_drawing_verbs/dimstyle_set_many.rs` | `DIMSTYLE SET` and `NEW` with several pairs as one step, a bad pair refusing the line, `INFO`'s record, the changes between two styles reading back as the second, the words a dialog writes |
 | `crates/katana_cad/tests/annotation/export_annotation.rs` | what a file is handed |
@@ -1390,7 +1521,7 @@ it skipped dimensions, and so does the archive exporter.
 | `crates/katana_entity/tests/leader_values.rs` | Along and Inside anchors, the nearest place, what a leader can say of every kind of target, the leader template check, validation, the version-3 blob and JSON; the degenerate cases - a fraction that is no number, a repeated vertex, a figure of no area, no place at all - and a national grid's magnitudes |
 | `crates/katana_cad/tests/annotation_drawing_verbs/smart_leaders.rs` | the LEADER verbs end to end: templates, label styles, `#id@x,y`, `.inside` and `.alongN:T`, a backslash typed, VALUES, LIST, SET, ATTACH, DETACH, FREEZE, PROP, FOR, ALIGN, BALLOON FOR and RENUMBER; following stretches and moves, going with the target, copies; a note worked out and joined from a pit's attributes following them (`a_note_worked_out_of_the_pits_attributes_follows_them`) |
 | `crates/katana_cad/tests/drawtools/modify_transform.rs` | (`copying_tools::a_callout_copied_with_its_pit_reads_the_pits_copy`) the Copy, Rotate and Scale with Copy, and polar Array tools copy a callout as one of its pit's copy |
-| `tests/cli/CMakeLists.txt` | `cli.a_smart_leader_is_saved_with_the_point_it_reads` and the tests after it: the verbs through `katana_cli` - saved, opened by another process and read afresh, an exact along, a note worked out and joined from attributes (`cli.a_leader_note_is_worked_out_and_joined_from_attributes`), balloons numbered again, a refusal stopping and failing the script |
+| `tests/cli/CMakeLists.txt` | `cli.a_smart_leader_is_saved_with_the_point_it_reads` and the tests after it: the verbs through `katana_cli` - saved, opened by another process and read afresh, an exact along, a note worked out and joined from attributes (`cli.a_leader_note_is_worked_out_and_joined_from_attributes`), `LEADER ATTRIBUTES` and `LEADER FOR ... PREVIEW` making nothing (`cli.leader_attributes_and_a_preview_build_a_template_and_make_nothing`), crowded notes spread and the reply saying so (`cli.leader_spread_keeps_crowded_notes_apart_and_says_what_it_did`), balloons numbered again, a refusal stopping and failing the script |
 | `crates/katana_cad/tests/annotools/smart_leader_tool.rs` | the Leader tool: a tip put on what it is clicked on, fields checked as typed, a note that would say nothing refused |
 | `crates/katana_cad/tests/annotation/leader_edit.rs` | the shared edits: an unchanged edit is no command, what cannot be made is refused rather than skipped (negative sizes too), a label style's look lent, attaching (and again, no command), the value rows, where a leader goes on an entity (and a tip put on one, inside a lot), LEADER FOR's and ALIGN's refusals, a numbered balloon kept a circle and the largest number refusing a next |
 | `crates/katana_entity/tests/leader_context_values.rs` | what a leader reads of the drawing through a fake context of planes and a straight alignment: a surface's level and the difference, cut and fill (one line, on the surface a fill of nothing), a name with a blank, station, offset, profile and its difference, every refusal's reason, no context, every value listed, the template check of each kind, `+.Nf` |
@@ -1400,9 +1531,9 @@ it skipped dimensions, and so does the archive exporter.
 | `crates/katana_geometry/tests/cases/alignment.rs` | (`StationOffset...`) the station and offset of a point on a straight alignment, a curve, outside a kink, beyond the ends, and undoing `point_at_station_offset` on spirals |
 | `tests/cli/geo/leaders.cmake` | `cli.a_surface_leader_says_how_far_a_point_is_above_the_ground`: a surface from the sample terrain, a point at RL 30, surface, cut/fill and level leaders and LIST; one on no surface failing the script |
 | `crates/katana_app/tests/mcp/mcp_server.rs` | `mcp_server::the_leaders_tool_gives_what_each_leader_says_and_the_presets`, and `mcp_server::the_leaders_tool_takes_a_scope_and_filter_and_says_how_many_leaders_it_took`: a layer, an area given alone, a filter, a scope that takes none giving none, a filter alone on the selection, and the refusals (ids with a scope, a layer that is not there, VIEW, an area that is not four numbers) |
-| `crates/katana_cad/tests/annotation_drawing_verbs/leader_scope.rs` | the leader verbs over the shared scope and filter, each value worked out by hand: LIST (a layer, an area, a filter, the selection, the window's view with its hidden layers), VALUES, SET, FREEZE, DETACH, PROP (two leaders on one pit set it once), ALIGN, FOR and BALLOON FOR and RENUMBER; a scope that takes nothing is said and never means "all"; the refusals (ids with a scope, two scopes, a missing layer, VIEW headless, an edit of an empty selection); a WHERE key after WHERE is the condition; `SURFACE RENAME` rewriting the notes that read the surface in its one undo step (any case, steps and doubled braces kept, a locked layer or an unwritable name left and warned), `ALIGN DELETE`'s warning, `rename_leader_reads` for an alignment, `rename_template_fields`; the anchor words the dialog writes read back as the same place; and the JSON writer handed a byte that is not UTF-8 |
+| `crates/katana_cad/tests/annotation_drawing_verbs/leader_scope.rs` | the leader verbs over the shared scope and filter, each value worked out by hand: LIST (a layer, an area, a filter, the selection, the window's view with its hidden layers), VALUES, SET, FREEZE, DETACH, PROP (two leaders on one pit set it once), ALIGN, FOR and BALLOON FOR and RENUMBER; ATTRIBUTES (every value across a scope, counted, an example) and FOR's PREVIEW (what each would say, nothing made, what Make then makes; a layer called preview); SPREAD (crowded notes apart, checked by a box test of its own, one step, a clear note not moved) and FOR's `spread=` (what it moved said; 200 notes on one point, more than the search has places for, the ones it could not clear named by id and every other clear; notes clear level in the model spread for the turned view they are read in, and `viewrotation=` the rotation a sheet's plan has); a scope that takes nothing is said and never means "all"; the refusals (ids with a scope, two scopes, a missing layer, VIEW headless, an edit of an empty selection); a WHERE key after WHERE is the condition; `SURFACE RENAME` rewriting the notes that read the surface in its one undo step (any case, steps and doubled braces kept, a locked layer or an unwritable name left and warned), `ALIGN DELETE`'s warning, `rename_leader_reads` for an alignment, `rename_template_fields`; the anchor words the dialog writes read back as the same place; and the JSON writer handed a byte that is not UTF-8 |
 | `tests/cli/CMakeLists.txt` | `cli.leaders_take_a_scope_and_say_how_many_they_took`, `cli.leaders_named_by_id_and_by_scope_are_refused`, `cli.balloons_of_one_layer_are_numbered_again_by_scope`; `tests/cli/geo/leaders.cmake` adds `cli.renaming_a_surface_moves_its_leaders_and_removing_it_warns` |
-| `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor (inside an open `{=` as bare names, an expression built so), a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, each menu entry's tab |
+| `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor (inside an open `{=` as bare names, an expression built so), a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, the Attribute Template tab (attributes across the data, a template built with its buttons, previewed for each entity, saved as a label style, made into leaders that read it, saved again, its delete refused while read), each menu entry's tab |
 | `crates/katana_window/tests/annotation/leader_manager_lines.rs` | the Leaders manager hands lines to the executor and changes nothing itself: the options of a change written exactly (2.3456 not cut), a note's line break and backslash, a double quote refused with a sentence naming the field and nothing run, an untouched form running no line, no executor said, each button's line (SET of only what changed, FREEZE, DETACH, ATTACH along, PROP, FOR, BALLOON FOR, ALIGN, RENUMBER), the list and the For Selection and Arrange tabs taking a layer, a filter or the whole drawing from the shared controls, and the reply's report |
 | `crates/katana_dxf/tests/writer.rs` | paper-sized text at the scale, drawn annotation, labels with no room |
 | `crates/katana_window/tests/plan_painting/leader_preview.rs` | a smart leader painted as a preview or a grip drag with the drawing it reads says its note, a plain one and one whose target is gone are as they were |
@@ -1415,6 +1546,15 @@ it skipped dimensions, and so does the archive exporter.
 
 ## Not yet
 
+* **Spreading notes knows only leaders.** `LEADER SPREAD` keeps notes off
+  notes and leader lines; labels, text and the linework a note sits on are
+  not yet obstacles, and a note is measured with the command line's
+  estimated text measure, not the painter's fonts (`gap=` covers the
+  difference at the usual sizes). The window's Spread Overlapping Notes
+  measures notes level in the model; it does not yet pass the active view's
+  rotation as `viewrotation=`, and notes spread for one sheet's turn are
+  measured for that one: a drawing plotted on plans turned two ways is
+  spread for one of them.
 * **Feet.** A model unit is taken to be a metre (`katana_entity::annotation::annotation_model_size`); a
   drawing in feet would need the conversion to read the project's linear
   unit.
@@ -1471,7 +1611,8 @@ it skipped dimensions, and so does the archive exporter.
   the alignments' definitions; not measured on a drawing of hundreds of
   alignments.
 * **The Annotate menu has more items than letters.** With the six preset
-  tools, Edit Label..., Leaders..., Leaders for Selection... and Arrange...
+  tools, Edit Label..., Leaders..., Leaders for Selection..., Arrange... and
+  Attribute Leaders...
   have no menu letter of their own (none is shared:
   `qt_every_shortcut_and_menu_letter_reaches_one_thing_headless`), and the
   Annotate toolbar down the left edge is six buttons longer.

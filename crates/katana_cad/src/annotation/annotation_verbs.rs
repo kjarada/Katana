@@ -58,21 +58,23 @@ use crate::annotation::dimension_build::{
     angular_dimension, default_anchor, dimension_chain, linear_dimension, ordinate_dimension,
     radial_dimension,
 };
+use crate::annotation::drawing::estimated_measure;
 use crate::annotation::label_layout::{
     LabelLayoutOptions, label_entities, label_keep_out, layout_labels, shown_label_text,
 };
 use crate::annotation::leader_draw::code_properties;
 use crate::annotation::leader_edit::{
     BalloonOrder, LeaderChange, LeaderNote, LeaderNoteKind, LeaderVertexMove, LeadersForOptions,
-    align_leaders, attach_leader, change_leaders, leader_says, leader_target_values,
-    leader_value_rows, leaders_for, new_leader, parse_leader_landing_angle, release_leaders,
-    renumber_balloons, require_leaders, set_leaders_target_property,
+    align_leaders, attach_leader, change_leaders, data_values, leader_says, leader_target_values,
+    leader_value_rows, leaders_for, new_leader, parse_leader_landing_angle, preview_leaders_for,
+    release_leaders, renumber_balloons, require_leaders, set_leaders_target_property,
 };
 use crate::annotation::leader_presets::{
     LeadersScopeReport, PresetReads, ResolvedPreset, leader_context, leader_preset_named,
     leader_presets, leaders_json_of, leaders_report, match_leaders, preset_info, recognise_preset,
     resolve_leader_preset,
 };
+use crate::annotation::leader_spread::{DEFAULT_GAP_MM, spread_leaders};
 use crate::annotation::text_layout::fit_model_height;
 use crate::command_interpreter::{CommandInterpreter, finish, parse_signed};
 use crate::dimension_draw::{dimension_text, resolve_dimension_style};
@@ -182,6 +184,24 @@ fn switch_of(text: &str, what: &str) -> Result<bool> {
             format!("expected on or off for {what}"),
             text,
         )),
+    }
+}
+
+// LEADER FOR's spread=: on (the default gap), off, or a gap in paper
+// millimetres - a number is always a gap, so spread=0 keeps the notes apart
+// with no gap between them rather than switching spreading off.
+fn spread_gap_of(text: &str) -> Result<Option<f64>> {
+    match lower_case(text).as_str() {
+        "on" | "yes" | "true" => Ok(Some(DEFAULT_GAP_MM)),
+        "off" | "no" | "false" => Ok(None),
+        _ => match parse_finite_double(text) {
+            Some(gap) if gap >= 0.0 => Ok(Some(gap)),
+            _ => Err(make_error(
+                ErrorCode::ParseFailure,
+                "expected on, off or a gap in paper millimetres for spread",
+                text,
+            )),
+        },
     }
 }
 
@@ -437,6 +457,16 @@ fn id_list(ids: &[EntityId]) -> String {
     words.join(",")
 }
 
+// The leaders spreading could not clear, " still=12,14", for a person or an agent to move by
+// hand; nothing when it cleared them all.
+fn still_of(ids: &[EntityId]) -> String {
+    if ids.is_empty() {
+        String::new()
+    } else {
+        format!(" still={}", id_list(ids))
+    }
+}
+
 // ---- text, MTEXT, TEXTEDIT ------------------------------------------------------------
 
 const TEXT_KEYS: &[&str] = &[
@@ -485,8 +515,8 @@ fn apply_text_options(
 
 const LEADER_USAGE: &str = "LEADER p p [p...] [text= | template= | labelstyle= | preset= \
                             [surface= | alignment=]] [arrow= callout= style= paper= arrowsize= \
-                            landing=] | LEADER LIST | PRESETS | VALUES | SET | ATTACH | DETACH | \
-                            FREEZE | PROP | FOR | ALIGN (HELP says each)";
+                            landing=] | LEADER LIST | PRESETS | VALUES | ATTRIBUTES | SET | ATTACH | \
+                            DETACH | FREEZE | PROP | FOR | ALIGN | SPREAD (HELP says each)";
 
 // The long names and the short ones a person types.
 fn arrow_of(value: &str) -> Result<ArrowHead> {
@@ -1625,6 +1655,49 @@ impl CommandInterpreter {
         // verb here changes them, so one made now serves the whole line.
         let context = leader_context(document);
 
+        if !balloon && action == "ATTRIBUTES" {
+            // Every value a template could name of the entities named or a
+            // scope takes, read where LEADER FOR would put the tip, with how
+            // many have it and the first one's: what to build a template
+            // from before LEADER FOR ... PREVIEW and LEADER FOR.
+            let subject = subject_of(args, 1, args.len(), &["angle"])?;
+            if subject.args.positional.is_empty() && subject.scope.is_none() {
+                return Err(usage_of(
+                    "LEADER ATTRIBUTES id [id...] | <scope> [angle=deg]   (what a template \
+                     can name)",
+                ));
+            }
+            let picked = choose(
+                document,
+                self.views(),
+                &subject,
+                &subject.args.positional,
+                false,
+                false,
+            )?;
+            let mut angle = LeadersForOptions::default().angle;
+            if let Some(value) = subject.args.find("angle") {
+                angle = number_of(value, "angle")? * DEG_TO_RAD;
+            }
+            let found = data_values(document.model(), &picked.ids, angle, &context);
+            let mut lines = vec![format!(
+                "attributes entities={} read={} offered={} values={}",
+                found.taken,
+                found.read,
+                found.offered,
+                found.rows.len()
+            )];
+            for row in &found.rows {
+                lines.push(format!(
+                    "value name={} entities={} example={}",
+                    field(&row.name),
+                    row.entities,
+                    field(&row.example)
+                ));
+            }
+            return Ok(with_scope(&picked, &lines.join("\n")));
+        }
+
         if !balloon && action == "PRESETS" {
             if args.len() != 1 {
                 return Err(usage_of("LEADER PRESETS"));
@@ -2082,6 +2155,68 @@ impl CommandInterpreter {
             return Ok(with_scope(&picked, &lines.join("\n")));
         }
 
+        if !balloon && action == "SPREAD" {
+            // The notes of the leaders named or a scope takes moved apart from
+            // each other and from every other leader (leader_spread.rs), the
+            // tips staying, as one step.
+            let subject = subject_of(args, 1, args.len(), &["gap", "viewrotation"])?;
+            let parsed = &subject.args;
+            if parsed.positional.is_empty() && subject.scope.is_none() {
+                return Err(usage_of(
+                    "LEADER SPREAD id [id...] | <scope> [gap=mm] [viewrotation=deg]   (notes kept \
+                     apart; tips stay)",
+                ));
+            }
+            let picked = choose(
+                document,
+                self.views(),
+                &subject,
+                &parsed.positional,
+                true,
+                true,
+            )?;
+            let gap = match parsed.find("gap") {
+                Some(value) => number_of(value, "gap")?,
+                None => DEFAULT_GAP_MM,
+            };
+            // The turn of the plan view the notes are read in, as VIEW LIST gives a sheet's plan
+            // its rotation=: the sheet's horizontal runs that way in the model (the sheet painter
+            // turns the view by minus it), and the notes are measured level on it.
+            let view_rotation = match parsed.find("viewrotation") {
+                Some(value) => number_of(value, "viewrotation")? * DEG_TO_RAD,
+                None => 0.0,
+            };
+            if picked.ids.is_empty() {
+                return Ok(with_scope(
+                    &picked,
+                    "spread leaders=0 moved=0 overlapping=0 onnotes=0",
+                ));
+            }
+            let spread = spread_leaders(
+                document.model(),
+                picked.ids.clone(),
+                document.annotation_scale(),
+                &estimated_measure(),
+                &context,
+                gap,
+                view_rotation,
+            )?;
+            let count = spread.count;
+            let still = still_of(&spread.still);
+            run_optional(document, spread.command)?;
+            return Ok(with_scope(
+                &picked,
+                &format!(
+                    "spread leaders={} moved={} overlapping={} onnotes={} gap={}{still}",
+                    count.count,
+                    count.moved,
+                    count.overlapping,
+                    count.on_notes,
+                    real(gap)
+                ),
+            ));
+        }
+
         if !balloon && action == "ALIGN" {
             let subject = subject_of(args, 1, args.len(), &["x", "spacing"])?;
             let parsed = &subject.args;
@@ -2183,6 +2318,20 @@ impl CommandInterpreter {
         }
 
         if action == "FOR" {
+            // PREVIEW anywhere says what each would say and makes nothing -
+            // but not the word after LAYERS, which names a layer.
+            let mut preview = false;
+            let mut words: Vec<String> = Vec::with_capacity(args.len());
+            for (at, word) in args.iter().enumerate() {
+                let names_a_layer =
+                    at > 0 && matches!(upper_case(&args[at - 1]).as_str(), "LAYERS" | "LAYER");
+                if at > 0 && !names_a_layer && upper_case(word) == "PREVIEW" {
+                    preview = true;
+                    continue;
+                }
+                words.push(word.clone());
+            }
+            let args = words.as_slice();
             let subject = subject_of(
                 args,
                 1,
@@ -2204,16 +2353,20 @@ impl CommandInterpreter {
                     "landingangle",
                     "angle",
                     "length",
+                    "spread",
+                    "viewrotation",
                 ],
             )?;
             let parsed = &subject.args;
             if parsed.positional.is_empty() && subject.scope.is_none() {
                 return Err(usage_of(if balloon {
                     "BALLOON FOR id [id...] | <scope> [n= template= labelstyle= angle=deg \
-                     length=mm ...]   (options before WHERE)"
+                     length=mm spread=on|mm viewrotation=deg ...] [PREVIEW]   (options before \
+                     WHERE)"
                 } else {
                     "LEADER FOR id [id...] | <scope> [text= template= labelstyle= preset= \
-                     angle=deg length=mm ...]   (options before WHERE)"
+                     angle=deg length=mm spread=on|mm viewrotation=deg ...] [PREVIEW]   (options \
+                     before WHERE)"
                 }));
             }
             // The entities the leaders are made for: named, or what the scope
@@ -2242,17 +2395,60 @@ impl CommandInterpreter {
             if let Some(value) = parsed.find("length") {
                 options.length = number_of(value, "length")?;
             }
+            if let Some(value) = parsed.find("spread") {
+                options.spread = spread_gap_of(value)?;
+            }
+            if let Some(value) = parsed.find("viewrotation") {
+                options.view_rotation = number_of(value, "viewrotation")? * DEG_TO_RAD;
+            }
             let noun = if balloon { "balloons=" } else { "leaders=" };
             if picked.ids.is_empty() {
                 // A scope that took nothing to put a leader on: said, not
                 // refused.
+                let verb = if preview { "preview" } else { "created" };
+                let ids = if preview { "" } else { " ids=" };
                 return Ok(with_scope(
                     &picked,
                     &format!(
-                        "created {noun}0 ids= skipped=0{}",
+                        "{verb} {noun}0{ids} skipped=0{}",
                         preset_reply(preset.as_ref())
                     ),
                 ));
+            }
+            if preview {
+                // What each would say, worked out by the code that makes them;
+                // nothing is made, no step.
+                let shown = preview_leaders_for(
+                    document.model(),
+                    picked.ids.clone(),
+                    &options,
+                    document.annotation_scale(),
+                    &context,
+                )?;
+                let mut lines = vec![format!(
+                    "preview {noun}{} skipped={}{}",
+                    shown.made,
+                    shown.skipped,
+                    preset_reply(preset.as_ref())
+                )];
+                for row in &shown.rows {
+                    lines.push(if row.skipped.is_empty() {
+                        format!(
+                            "would target={} type={} says={}",
+                            row.target,
+                            row.kind,
+                            field(&row.says)
+                        )
+                    } else {
+                        format!(
+                            "skip target={} type={} why={}",
+                            row.target,
+                            row.kind,
+                            field(&row.skipped)
+                        )
+                    });
+                }
+                return Ok(with_scope(&picked, &lines.join("\n")));
             }
             let made = leaders_for(
                 document.model(),
@@ -2263,8 +2459,27 @@ impl CommandInterpreter {
                 &context,
             )?;
             let (skipped, first_skip) = (made.skipped, made.first_skip.clone());
+            let spread = made.spread.clone();
             document.execute(made.command)?;
             let ids = document.last_created_entities();
+            // What spread= did, as LEADER SPREAD says it: a note it could not clear is said,
+            // by the id it was made with (the command makes them in the order spread).
+            let spread = spread
+                .map(|count| {
+                    let still: Vec<EntityId> = count
+                        .still
+                        .iter()
+                        .filter_map(|&index| ids.get(index).copied())
+                        .collect();
+                    format!(
+                        " moved={} overlapping={} onnotes={}{}",
+                        count.moved,
+                        count.overlapping,
+                        count.on_notes,
+                        still_of(&still)
+                    )
+                })
+                .unwrap_or_default();
             // Why the first was left out, said when any was (the window shows
             // it beside the count, and an agent reads it without a second
             // call).
@@ -2276,7 +2491,7 @@ impl CommandInterpreter {
             return Ok(with_scope(
                 &picked,
                 &format!(
-                    "created {noun}{} ids={} skipped={skipped}{why}{}",
+                    "created {noun}{} ids={} skipped={skipped}{why}{spread}{}",
                     ids.len(),
                     id_list(&ids),
                     preset_reply(preset.as_ref())
@@ -2804,7 +3019,15 @@ Leader    LEADER p p [p...] [text= | template= | labelstyle=] [arrow=closed|open
           LEADER PROP id|<scope> SET key value [type] | PROP id|<scope> DELETE key   the tip
           entity's attribute
           LEADER FOR id...|<scope> [text=|template=|labelstyle=|preset=] [angle=deg length=mm]
-          a leader to each entity, one undo step (a point, mid-line, mid-arc, inside a lot)
+          a leader to each entity, one undo step (a point, mid-line, mid-arc, inside a lot);
+          PREVIEW says what each would say and makes nothing; spread=on|mm keeps their notes
+          apart from each other and from the drawing's leaders
+          LEADER ATTRIBUTES id...|<scope>   every value a template can name across them, with
+          how many have it and an example (Annotate > Attribute Leaders... builds one)
+          LEADER SPREAD id...|<scope> [gap=mm]   a note that sits on another note or leader
+          line moved to the first clear place around it, the tip staying; one undo step; still=
+          names the notes it could not clear. viewrotation=deg (here and on FOR) measures the
+          notes as a plan view turned so draws them, level on its sheet
           LEADER ALIGN id id...|<scope> [x=] [spacing=mm]   the notes in a column
           BALLOON p p [p...] [n=number | template= | labelstyle=] [style= paper=]   a numbered
           circle callout; BALLOON FOR id...|<scope> numbers one to each entity;

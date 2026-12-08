@@ -89,13 +89,32 @@ pub fn append_arrowhead(
 }
 
 /// The leader drawn at 1 : `scale` (the C++ default context is
-/// `&LeaderContext::default()`: no surface or alignment is read).
+/// `&LeaderContext::default()`: no surface or alignment is read), its note
+/// level in the model: build_leader_level for a view that is not turned.
 pub fn build_leader(
     model: &Model,
     leader: &LeaderGeometry,
     scale: f64,
     measure: &TextMeasure,
     context: &LeaderContext,
+) -> Drawing {
+    build_leader_level(model, leader, scale, measure, context, 0.0)
+}
+
+/// The leader drawn for a view whose sheet's horizontal is the model
+/// direction `horizontal` (radians: what the plan painter gives labels as
+/// LabelLayoutOptions::horizontal, minus its frame's rotation - a sheet's
+/// plan's own rotation), so that its note reads level on the sheet as a
+/// label's does: a plan turned to follow a road left every note on a slant.
+/// The landing goes along that horizontal, to whichever side the last leg
+/// points; a leader with its own landing angle keeps it.
+pub fn build_leader_level(
+    model: &Model,
+    leader: &LeaderGeometry,
+    scale: f64,
+    measure: &TextMeasure,
+    context: &LeaderContext,
+    horizontal: f64,
 ) -> Drawing {
     let mut drawing = Drawing::default();
     let v = &leader.vertices;
@@ -135,21 +154,23 @@ pub fn build_leader(
         );
     }
 
-    // The landing's direction: away from the line's last stretch.
+    // The landing's direction: away from the line's last stretch, along the
+    // sheet's horizontal.
+    let axis = Vec2::new(horizontal.cos(), horizontal.sin());
     let last = v[v.len() - 1] - v[v.len() - 2];
-    let sign = if last.x < -tolerance::GEOMETRIC * cpp::max(1.0, last.length()) {
+    let sign = if last.dot(axis) < -tolerance::GEOMETRIC * cpp::max(1.0, last.length()) {
         -1.0
     } else {
         1.0
     };
     let landing_direction = match leader.landing_angle {
         Some(angle) => Vec2::new(angle.cos(), angle.sin()),
-        None => Vec2::new(sign, 0.0),
+        None => axis * sign,
     };
     let text_direction = match leader.landing_angle {
         Some(angle) => readable_rotation(angle, TextJustify::MiddleLeft),
         None => Readable {
-            rotation: 0.0,
+            rotation: horizontal,
             justify: if sign > 0.0 {
                 TextJustify::MiddleLeft
             } else {

@@ -2,7 +2,8 @@
 //! Styles..., Label Styles and Rules... and Dimension Styles..., and the plan view's annotation
 //! scale on the Format toolbar; in the Annotate menu, after its tools, Edit Text..., Edit
 //! Label..., Label Layout Report... and the Leaders manager (Leaders..., Leaders for Selection...,
-//! Arrange Leaders and Balloons...). The port of annotation/annotation_workbench.
+//! Arrange Leaders and Balloons..., Attribute Leaders...). The port of
+//! annotation/annotation_workbench.
 //!
 //! No dialog here changes the drawing itself: each builds the line a person would type -
 //! TEXTSTYLE, LABELSTYLE, AUTOLABEL, DIMSTYLE, TEXTEDIT, LABEL SET, LABEL LAYOUT - and runs it
@@ -64,6 +65,7 @@ pub const LABEL_LAYOUT_ACTION: &str = "annotateLabelLayout";
 pub const LEADERS_ACTION: &str = "annotateLeaders";
 pub const LEADERS_FOR_SELECTION_ACTION: &str = "annotateLeadersForSelection";
 pub const ARRANGE_LEADERS_ACTION: &str = "annotateArrangeLeaders";
+pub const ATTRIBUTE_LEADERS_ACTION: &str = "annotateAttributeLeaders";
 
 /// "1:500" for 500.
 fn scale_text(scale: f64) -> String {
@@ -348,12 +350,13 @@ impl AnnotationWorkbench {
         self.annotate_items.push(MenuItem::Action(label_layout));
     }
 
-    /// The Leaders manager's three entries, after the menu's tools: "annotateLeaders",
-    /// "annotateLeadersForSelection", "annotateArrangeLeaders", each with a menu letter no item
-    /// there has, under "Leader Manager" - not "Leaders": the tools' own Leaders group is above.
+    /// The Leaders manager's four entries, after the menu's tools: "annotateLeaders",
+    /// "annotateLeadersForSelection", "annotateArrangeLeaders", "annotateAttributeLeaders", each
+    /// with a menu letter no item there has, under "Leader Manager" - not "Leaders": the tools' own
+    /// Leaders group is above.
     pub fn add_leader_actions(&mut self, annotate: &Menu) {
         let mut taken = letters_taken(annotate, &self.annotate_items);
-        let entries: [(&str, &str, &str, &'static str); 3] = [
+        let entries: [(&str, &str, &str, &'static str); 4] = [
             (
                 LEADERS_ACTION,
                 "Leaders...",
@@ -375,6 +378,14 @@ impl AnnotationWorkbench {
                 "Line the selected leaders' notes up in a column, and number the balloons again \
                  (LEADER ALIGN, BALLOON RENUMBER)",
                 "ArrangeLeaders",
+            ),
+            (
+                ATTRIBUTE_LEADERS_ACTION,
+                "Attribute Leaders...",
+                "Build a leader template from the data's attributes - joined, worked out - see \
+                 what it says for each entity, keep it by name, and put a leader on each entity \
+                 a scope and filter take (LEADER ATTRIBUTES, LEADER FOR)",
+                "Attributes",
             ),
         ];
         self.annotate_items
@@ -433,7 +444,8 @@ impl AnnotationWorkbench {
         dialog
     }
 
-    /// The Leaders manager on its tab: 0 Leader, 1 For Selection, 2 Arrange. Made the first time,
+    /// The Leaders manager on its tab: 0 Leader, 1 For Selection, 2 Arrange, 3 Attribute Template.
+    /// Made the first time,
     /// its lines run through the window's one executor and its scope controls offered the open
     /// views when they ask, not now. On the Leader tab it shows the first leader selected when the
     /// one it shows is not.
@@ -445,11 +457,12 @@ impl AnnotationWorkbench {
             });
             LeaderManagerDialog::new(host.document(), LeaderManagerContext { views })
         });
-        let tab = tab.clamp(0, 2);
+        let tab = tab.clamp(0, 3);
         dialog.show_tab(match tab {
             0 => Tab::Leader,
             1 => Tab::ForSelection,
-            _ => Tab::Arrange,
+            2 => Tab::Arrange,
+            _ => Tab::Template,
         });
         let document = host.document();
         if tab == 0 && !document.selection().contains(dialog.current_leader()) {
@@ -541,6 +554,9 @@ impl Workbench for AnnotationWorkbench {
             }
             ARRANGE_LEADERS_ACTION => {
                 let _ = self.show_leaders(host, 2);
+            }
+            ATTRIBUTE_LEADERS_ACTION => {
+                let _ = self.show_leaders(host, 3);
             }
             _ => return false,
         }

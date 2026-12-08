@@ -968,6 +968,26 @@ if(KATANA_TEST_CLI)
                 -c "LEADER #1 5,5 template=\"IL {=prop.invert - 1.75:.2f} {=prop.material & '-' & prop.class}\"")
     set_tests_properties(cli.a_leader_note_is_worked_out_and_joined_from_attributes PROPERTIES
         PASS_REGULAR_EXPRESSION "created leader id=2 text=\"IL 8.50 PVC-SN8\" associative=yes target=1")
+    # What a template can name across the data, and what LEADER FOR would make, made by nothing:
+    # the LIST after them finds no leader (the reply of a list of none is empty).
+    add_test(NAME cli.leader_attributes_and_a_preview_build_a_template_and_make_nothing
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "POINT 0,0" -c "SELECT 1" -c "PROP SET invert 10.25"
+                -c "POINT 10,0" -c "LEADER ATTRIBUTES DRAWING"
+                -c "LEADER FOR DRAWING template=\"IL {prop.invert:.2f}\" PREVIEW" -c "LEADER LIST")
+    set_tests_properties(cli.leader_attributes_and_a_preview_build_a_template_and_make_nothing PROPERTIES
+        PASS_REGULAR_EXPRESSION "attributes entities=2 read=2 offered=2.*value name=id entities=2 example=1.*value name=prop.invert entities=1 example=10.250.*preview leaders=1 skipped=1.*would target=1 type=Point says=\"IL 10.25\".*skip target=2 type=Point"
+        FAIL_REGULAR_EXPRESSION "id=3 ")
+    # Five points half a metre apart: their notes, all made the same way, lie on one another
+    # until spread=on keeps them apart; then nothing is left to move, and nothing is named.
+    add_test(NAME cli.leader_spread_keeps_crowded_notes_apart_and_says_what_it_did
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "POINT 0,0" -c "POINT 0.5,0" -c "POINT 1,0"
+                -c "POINT 1.5,0" -c "POINT 2,0"
+                -c "LEADER FOR DRAWING text=NOTE spread=on" -c "LEADER SPREAD DRAWING")
+    set_tests_properties(cli.leader_spread_keeps_crowded_notes_apart_and_says_what_it_did PROPERTIES
+        PASS_REGULAR_EXPRESSION "created leaders=5 ids=[0-9,]+ skipped=0 moved=[1-5] overlapping=0 onnotes=0.*spread leaders=5 moved=0 overlapping=0 onnotes=0 gap=1"
+        FAIL_REGULAR_EXPRESSION "still=|error")
     add_test(NAME cli.a_leader_that_would_say_nothing_stops_the_script
         COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
                 ${KATANA_PROGRAM_katana_cli} -c "POINT 0,0"
