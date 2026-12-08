@@ -166,6 +166,24 @@ pub fn parse_where_condition(word: &str, filter: &mut ModifyFilter) -> Status {
     };
     let key = uppered(&word[..equals]);
     let value = &word[equals + 1..];
+    // A filter holds one of each but TYPE (a set) and DRAWN: a second would
+    // replace the first unseen, and so take more than was asked for.
+    let given = match key.as_slice() {
+        b"LAYER" => !filter.layers.is_empty(),
+        b"STYLE" => filter.style.is_some(),
+        b"COLOUR" | b"COLOR" => filter.colour.is_some(),
+        b"PROP" => filter.property.is_some() || filter.property_value.is_some(),
+        b"TEXT" => filter.text.is_some(),
+        _ => false,
+    };
+    if given {
+        return Err(make_error(
+            ErrorCode::ParseFailure,
+            "a WHERE takes one of each condition but TYPE: one LAYER= (a list), STYLE=, \
+             COLOUR=, PROP= and TEXT=",
+            word,
+        ));
+    }
     match key.as_slice() {
         b"TYPE" => {
             for name in split_list(value) {

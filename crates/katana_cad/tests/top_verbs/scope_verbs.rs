@@ -321,6 +321,35 @@ mod scope_words_parse {
     }
 
     #[test]
+    fn a_condition_given_twice_is_refused_rather_than_the_first_dropped_unseen() {
+        // A filter holds one property condition: "PROP=string:15 PROP=code:EU" was read as
+        // PROP=code:EU alone, and took every EU point rather than those of string 15.
+        for line in [
+            "DRAWING WHERE PROP=string:15 PROP=code:EU",
+            "DRAWING WHERE PROP=:EU WHERE PROP=code",
+            "DRAWING WHERE LAYER=a LAYER=b",
+            "DRAWING WHERE STYLE=Kerb STYLE=ByLayer",
+            "DRAWING WHERE COLOUR=#FF0000 COLOR=ByLayer",
+            "DRAWING WHERE TEXT=a TEXT=b",
+        ] {
+            let refused = refusal(line);
+            assert_eq!(refused.code, ErrorCode::ParseFailure, "{line}");
+            assert!(
+                refused.describe().contains("one of each condition"),
+                "{line}: {}",
+                refused.describe()
+            );
+        }
+        // TYPE is a set, and DRAWN a flag: given again, each is still what was asked.
+        let types = parsed("DRAWING WHERE TYPE=point TYPE=line DRAWN DRAWN");
+        assert_eq!(
+            types.filter.types,
+            BTreeSet::from([EntityType::Point, EntityType::Line])
+        );
+        assert!(types.filter.drawn_only);
+    }
+
+    #[test]
     fn only_the_scope_words_and_where_begin_a_scope() {
         for word in [
             "SELECTION",

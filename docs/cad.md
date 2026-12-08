@@ -1243,7 +1243,14 @@ The `WHERE` keys are Global Modify's filter: `TYPE=point,line`,
 `PROP=key[:pat]`, `TEXT=pat` and `DRAWN`, with `*` and `?` wildcards.
 `PROP=:pat` is a value any property holds, which Global Modify's controls
 say with the property left empty; before it had a form the utilities dialog
-refused a filter Global Modify applied. After `WHERE`, a word holding `=` (or `DRAWN`) is a
+refused a filter Global Modify applied. A filter holds one of each key but
+`TYPE` (a set) and `DRAWN`, so a second `LAYER=`, `STYLE=`, `COLOUR=`,
+`PROP=` or `TEXT=` is refused: until 2026-12-08 it replaced the first unseen,
+and `WHERE PROP=string:15 PROP=code:EU` took every `EU` point of a field file
+rather than those of string 15. Not done: conditions on two properties at
+once, which would make `ModifyFilter`'s property a list, with Global Modify's
+controls, its JSON form and `format_scope_words` following; until then, run
+the first condition's `SELECT`, then the second over `SELECTION`. After `WHERE`, a word holding `=` (or `DRAWN`) is a
 condition and the first that is neither ends the filter, which is where a
 verb's own words begin (`SET`, `MINCOVER`, `SCHEMA` ...). A verb that also
 reads a file asks `katana_cad::scope_verbs::is_scope_word` of its first word: a scope word or
