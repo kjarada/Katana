@@ -2984,6 +2984,8 @@ LabelStyle LABELSTYLE LIST | NEW name kind=point|segment|arc|area|chainage [text
           ch .Nf upper lower; a line with a value the target lacks is dropped
           {=expr:steps} works a value out: + - * / ( ) abs sqrt min max, & joins as text,
           'quoted' text - {=prop.invert - prop.depth:.3f}  {=prop.material & ' ' & prop.size}
+          = <> < > <= >= compare; if(test,then,else) first(a,b,...) before(text,sep)
+          after(text,sep) replace(text,find,with) fixed(number,places) upper(t) lower(t)
 Label     LABEL id [id...] style= [part=N] [layer=] [at=x,y] [text=]  (SELECTION for the
           selection) | LABEL ALIGN name style= [layer=] | LIST [id...] | SET id [style=
           at=x,y|none text=|none layer=] | DELETE id... | LAYOUT [scale=N] [collisions=on|off]

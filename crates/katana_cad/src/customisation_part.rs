@@ -44,6 +44,8 @@
 //!                     (entity/customisation), nor a file of codes.
 //! based_on            absent: a part is not an edition of the built-in, to
 //!                     be told from another edition at the next start.
+//! plot frames, label  absent: they are offered by the whole customisation,
+//! styles, sheet notes as its linework codes are.
 //! ```
 //!
 //! The WHOLE customisation is not a part and is not asked of this: an export
@@ -85,8 +87,11 @@ pub fn customisation_part(
     part.automation = None;
     part.based_on = None;
     // The frames a customisation offers are a setting of the whole, as the
-    // linework codes are: a part of its definitions or rules offers none.
+    // linework codes are: a part of its definitions or rules offers none -
+    // nor its label styles or sheet notes, which go with the whole too.
     part.plot_frames = Vec::new();
+    part.label_styles = Vec::new();
+    part.sheet_notes = Vec::new();
 
     // What the write will hold, chosen as the writer chooses (entity's
     // customisation_to_json): where each written definition came from, and
@@ -194,9 +199,11 @@ pub fn definitions_of_file(file: Customisation) -> DefinitionsOfFile {
     file.map = SurveyMap::default();
     file.linework = None;
     file.automation = None;
-    // Definitions and colours only: the frames a file offers are its
-    // settings, left with its rules.
+    // Definitions and colours only: the frames, label styles and notes a file
+    // offers are its settings, left with its rules.
     file.plot_frames = Vec::new();
+    file.label_styles = Vec::new();
+    file.sheet_notes = Vec::new();
     let with_colours = !file.colours.empty();
     let sources = std::mem::take(&mut file.sources);
     let mut standing = Vec::with_capacity(sources.len());

@@ -4,6 +4,7 @@
     python tools/title_frame_from_tbf.py FRAME.tbf OUT.json
         [--cells-from FRAME.json] [--palette-from FRAME.json] [--palette TOKENS.json]
         [--user-slots logo,organisation,notes] [--size WIDTHxHEIGHT] [--about TEXT]
+        [--north-style plain|mga]
 
 The output is the model of resources/plot_frames/a3_landscape.json, which
 crates/katana_cad/src/plotting/frame.rs reads (docs/plotting.md, "The plot
@@ -52,6 +53,9 @@ What a converted frame cannot carry by itself:
 - The USER SLOTS: the cells a sheet fills with the user's own logo,
   organisation and notes (frame.rs, `user_slots`). A frame that draws its own
   branding has none, which is the default here.
+- The NORTH STYLE its plans draw when they choose none (north_arrow.rs):
+  --north-style plain or mga; without it the member is left out, which reads
+  as plain.
 
 Python 3 standard library only. Files are read as bytes and written with
 newline="\\n", so the output is the same on every system.
@@ -85,6 +89,11 @@ ARIAL_CAP_RATIO = 0.716
 
 # A text's lines are 1.5 x its capital height apart: the format's rule, which
 # frame.rs applies (LINE_PITCH).
+
+# The north arrows a frame's plans may draw when they choose none, as
+# crates/katana_cad/src/plotting/north_arrow.rs names them. The file says
+# nothing of a north arrow, so a frame has one only when --north-style says.
+NORTH_STYLES = ("plain", "mga")
 
 # ISO 216 paper, millimetres, portrait (width, height).
 ISO_A_PAPER = {
@@ -475,8 +484,10 @@ def cell_named(cells, name):
 
 
 def convert(text, source_name, cells=None, palette=None, user_slots=(), size=None, about=None,
-            cells_from=None):
+            cells_from=None, north_style=None):
     """The frame JSON (a dict) of the .tbf `text`."""
+    if north_style is not None and north_style not in NORTH_STYLES:
+        raise ConversionError("--north-style is plain or mga, not %r" % north_style)
     tree = parse_tree(text)
     title_block = tree.find("title_block")
     if title_block is None:
@@ -584,7 +595,21 @@ def convert(text, source_name, cells=None, palette=None, user_slots=(), size=Non
         "fields": fields,
         "entities": entities,
     }
+    if north_style is not None:
+        # After the user slots, before the cells, where the committed frames have it; absent, the
+        # frame's plans draw the plain arrow (north_arrow.rs).
+        frame = insert_after(frame, "user_slots", "north_style", north_style)
     return frame
+
+
+def insert_after(mapping, key, new_key, value):
+    """`mapping` with `new_key`: `value` placed right after `key`, the order kept otherwise."""
+    out = {}
+    for name, item in mapping.items():
+        out[name] = item
+        if name == key:
+            out[new_key] = value
+    return out
 
 
 def field_order(key):
@@ -774,6 +799,9 @@ def main(argv=None):
                         help="the cells a sheet fills with the user's own: logo, organisation, notes")
     parser.add_argument("--size", help="the paper as WIDTHxHEIGHT mm, when the file's size is not A0-A4")
     parser.add_argument("--about", help="the frame's \"_about\" text")
+    parser.add_argument("--north-style", choices=NORTH_STYLES,
+                        help="the north arrow the frame's plans draw when they choose none: "
+                             "plain or mga (the MGA zone and a GDA mark); left out, plain")
     args = parser.parse_args(argv)
 
     with open(args.tbf, "rb") as stream:
@@ -789,7 +817,8 @@ def main(argv=None):
         if slot not in ("logo", "organisation", "notes"):
             raise ConversionError("--user-slots names logo, organisation and notes, not %r" % slot)
     frame = convert(text, os.path.basename(args.tbf), cells, palette, slots, args.size, args.about,
-                    os.path.basename(args.cells_from) if args.cells_from else None)
+                    os.path.basename(args.cells_from) if args.cells_from else None,
+                    args.north_style)
     with open(args.out, "w", encoding="utf-8", newline="\n") as stream:
         json.dump(frame, stream, indent=1, ensure_ascii=False)
         stream.write("\n")

@@ -45,6 +45,7 @@ use katana_core::text::format_exact_real;
 use katana_core::text_encoding::{TextEncoding, decode_text};
 use katana_geometry::Point2;
 
+use crate::annotation::{LabelKind, LabelMarker, LabelOrientation, LabelPlacement, LabelStyle};
 use crate::colour_names::ColourTable;
 use crate::entity::Color;
 use crate::entity_geometry::Validate;
@@ -60,15 +61,35 @@ use katana_core::json::{self, JsonError, Sax, sax_parse};
 /// The value of a file's "format" member.
 pub const CUSTOMISATION_FORMAT: &str = "katana-customisation";
 /// The newest "version" this build reads. It writes the OLDEST version that
-/// holds what it writes (written_version), so a file without title frames is
-/// still version 1 and an older build still reads it.
-pub const CUSTOMISATION_VERSION: i32 = 2;
+/// holds what it writes (written_version), so a file without title frames,
+/// label styles or sheet notes is still version 1 and an older build still
+/// reads it.
+pub const CUSTOMISATION_VERSION: i32 = 3;
 /// The version that added "plotFrames" (docs/customisation.md, "The title
 /// frames of a customisation").
 pub const CUSTOMISATION_PLOT_FRAMES_VERSION: i32 = 2;
+/// The version that added "labelStyles" and "sheetNotes"
+/// (docs/customisation.md, "Label styles and sheet notes").
+pub const CUSTOMISATION_LABEL_STYLES_VERSION: i32 = 3;
+pub const CUSTOMISATION_SHEET_NOTES_VERSION: i32 = 3;
 /// The longest name a plot frame is offered by, in bytes: a name is a word a
 /// verb line and a sheet set carry, and a sheet's line is read by a person.
 pub const CUSTOMISATION_MOST_FRAME_NAME_BYTES: usize = 64;
+/// The longest name a sheet note is looked up by, in bytes, for the reason a
+/// frame's is held to 64.
+pub const CUSTOMISATION_MOST_NOTE_NAME_BYTES: usize = 64;
+/// How a sheet note is set out (CustomisationSheetNote::emphasis), the whole
+/// closed set: "" plain text; "bold" the text in bold, for a statement a plan
+/// stands on ("ALL UTILITIES ARE QL-B"); "shaded" the note on a light grey
+/// ground, as a deliverable sets its classification notes apart; "warning"
+/// the text in red, for what must not be missed; "boxed-magenta" and
+/// "boxed-green" the text beside a box of that colour, as a plan's key says
+/// what a magenta or a green outline marks. The words are the sheets' own
+/// (katana_cad's note_emphasis_from), so a note reads the same placed by
+/// GENERATE overview or by VIEW SET. A sheet that draws a note reads the
+/// word; a new look is a new word here, and so a new version of the format.
+pub const SHEET_NOTE_EMPHASES: [&str; 6] =
+    ["", "bold", "shaded", "warning", "boxed-magenta", "boxed-green"];
 
 // The bounds a file is held to by the reader (and the writer, so that what is
 // written reads back). Each is far above anything a drawing needs and far
@@ -177,6 +198,45 @@ pub struct CustomisationPlotFrame {
     pub name: String,
 }
 
+/// A sheet note's name: 1 to 64 bytes of lower-case ASCII letters, digits,
+/// '-' and '_', beginning with a letter ("plan-warnings"). InvalidArgument
+/// otherwise. It is the word a sheet and a verb look the note up by
+/// (CUSTOMISE NOTE <name>), so it is held, as a frame's name is, to a word
+/// that needs no quoting and has one case.
+pub fn validate_sheet_note_name(name: &str) -> Status {
+    let first_is_letter = name
+        .bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_lowercase());
+    let word = name.bytes().all(|byte| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+    });
+    if !first_is_letter || !word || name.len() > CUSTOMISATION_MOST_NOTE_NAME_BYTES {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "a sheet note's name is 1 to 64 lower-case letters, digits, '-' and '_', beginning \
+             with a letter",
+            in_quotes(name),
+        ));
+    }
+    Ok(())
+}
+
+/// A block of plain text a customisation offers for its sheets: the notes,
+/// warnings and keys a plan of its kind carries (docs/customisation.md,
+/// "Label styles and sheet notes"). A sheet takes one by `name`; the text is
+/// the customisation's author's words, carried as they are written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomisationSheetNote {
+    pub name: String,
+    /// A heading set above the text; empty for none.
+    pub title: String,
+    /// Lines separated by '\n'; a sheet wraps each to its width. Never empty.
+    pub text: String,
+    /// One of SHEET_NOTE_EMPHASES.
+    pub emphasis: String,
+}
+
 /// One customisation that went into this one, as the session's load record
 /// holds it: a customisation merged from two keeps both names, what each
 /// brought and each one's own notice.
@@ -233,6 +293,13 @@ pub struct Customisation {
     /// The plot frames it offers, in its order; none for most. The file's
     /// "plotFrames", version 2 of the format.
     pub plot_frames: Vec<CustomisationPlotFrame>,
+    /// The label styles it offers, in its order, as a drawing's label style
+    /// table holds them: installed, each the drawing lacks by name is added
+    /// to it. The file's "labelStyles", version 3.
+    pub label_styles: Vec<LabelStyle>,
+    /// The sheet notes it offers, in its order. The file's "sheetNotes",
+    /// version 3.
+    pub sheet_notes: Vec<CustomisationSheetNote>,
     /// Each definition's `symbol` says which of the file's two arrays holds
     /// it, and its `source` the customisation it came from.
     pub library: StyleLibrary,
@@ -253,6 +320,8 @@ impl PartialEq for Customisation {
             && self.linework == other.linework
             && self.automation == other.automation
             && self.plot_frames == other.plot_frames
+            && self.label_styles == other.label_styles
+            && self.sheet_notes == other.sheet_notes
             && same_definitions(&self.library, &other.library)
             && self.map == other.map
     }
@@ -321,6 +390,43 @@ static DRAW_WORDS: [Word<SurveyBreakline>; 2] = [
         value: SurveyBreakline::Point,
         word: "point",
     },
+];
+
+const fn spelled<E: Copy>(value: E, word: &'static str) -> Word<E> {
+    Word { value, word }
+}
+
+// The words of a label style (version 3): each enumeration's own name
+// (EnumName, annotation.rs), as LABELSTYLE takes it and a project's label
+// style definition stores it, so one style is spelled the same in all three.
+static LABEL_KIND_WORDS: [Word<LabelKind>; 5] = [
+    spelled(LabelKind::Point, "point"),
+    spelled(LabelKind::Segment, "segment"),
+    spelled(LabelKind::Arc, "arc"),
+    spelled(LabelKind::Area, "area"),
+    spelled(LabelKind::Chainage, "chainage"),
+];
+
+static LABEL_PLACEMENT_WORDS: [Word<LabelPlacement>; 7] = [
+    spelled(LabelPlacement::Auto, "auto"),
+    spelled(LabelPlacement::Above, "above"),
+    spelled(LabelPlacement::Below, "below"),
+    spelled(LabelPlacement::Along, "along"),
+    spelled(LabelPlacement::Centroid, "centroid"),
+    spelled(LabelPlacement::Right, "right"),
+    spelled(LabelPlacement::Left, "left"),
+];
+
+static LABEL_ORIENTATION_WORDS: [Word<LabelOrientation>; 2] = [
+    spelled(LabelOrientation::Aligned, "aligned"),
+    spelled(LabelOrientation::Horizontal, "horizontal"),
+];
+
+static LABEL_MARKER_WORDS: [Word<LabelMarker>; 4] = [
+    spelled(LabelMarker::None, "none"),
+    spelled(LabelMarker::Cross, "cross"),
+    spelled(LabelMarker::Dot, "dot"),
+    spelled(LabelMarker::Circle, "circle"),
 ];
 
 const SECTION_COUNT: usize = SURVEY_SECTION_WORDS.len();
@@ -832,7 +938,9 @@ fn entry_label(array: &str, index: usize, entry: Json<'_>, name_member: &str) ->
 fn name_member_of(array: &str) -> &'static str {
     match array {
         "codes" => "key",
-        "linestyles" | "symbols" | "sources" | "plotFrames" => "name",
+        "linestyles" | "symbols" | "sources" | "plotFrames" | "labelStyles" | "sheetNotes" => {
+            "name"
+        }
         _ => "",
     }
 }
@@ -918,16 +1026,91 @@ fn check_header(customisation: &Customisation) -> Status {
             ));
         }
     }
+    for (i, style) in customisation.label_styles.iter().enumerate() {
+        let place = labelled("labelStyles", i, &style.name);
+        // The drawing's own check, the one LABELSTYLE NEW is held to: a
+        // template that could never print is refused in the file, not when a
+        // leader first draws with it in somebody's drawing.
+        if let Err(error) = style.validate() {
+            return Err(refuse(
+                ErrorCode::InvalidArgument,
+                &place,
+                &error.message,
+                error.context,
+            ));
+        }
+        // A drawing holds one style of a name, so the second would be
+        // dropped where the customisation is installed.
+        if let Some(other) = customisation.label_styles[..i]
+            .iter()
+            .position(|earlier| earlier.name == style.name)
+        {
+            return Err(refuse(
+                ErrorCode::InvalidArgument,
+                &place,
+                &format!(
+                    "the file holds two label styles of this name; the other is labelStyles[{other}]"
+                ),
+                "",
+            ));
+        }
+    }
+    for (i, note) in customisation.sheet_notes.iter().enumerate() {
+        let place = labelled("sheetNotes", i, &note.name);
+        if let Err(error) = validate_sheet_note_name(&note.name) {
+            return Err(refuse(
+                ErrorCode::InvalidArgument,
+                &place,
+                &format!("\"name\": {}", error.message),
+                error.context,
+            ));
+        }
+        if !SHEET_NOTE_EMPHASES.contains(&note.emphasis.as_str()) {
+            return Err(refuse(
+                ErrorCode::InvalidArgument,
+                &place,
+                &format!(
+                    "\"emphasis\" is {}, which is not one of \"\" (plain), \"bold\", \
+                     \"shaded\", \"warning\", \"boxed-magenta\", \"boxed-green\"",
+                    in_quotes(&note.emphasis)
+                ),
+                "",
+            ));
+        }
+        // A note is placed for what it says; one that says nothing would be
+        // a heading over a gap.
+        if note.text.is_empty() {
+            return Err(refuse(
+                ErrorCode::InvalidArgument,
+                &place,
+                "a sheet note needs its \"text\"",
+                "",
+            ));
+        }
+        if let Some(other) = customisation.sheet_notes[..i]
+            .iter()
+            .position(|earlier| earlier.name == note.name)
+        {
+            return Err(refuse(
+                ErrorCode::InvalidArgument,
+                &place,
+                &format!("the file names this note twice; the other is sheetNotes[{other}]"),
+                "",
+            ));
+        }
+    }
     Ok(())
 }
 
 /// The version a file of `customisation` is written as: the oldest that holds
 /// all of it, so that a file an older build can read stays one it can read.
 fn written_version(customisation: &Customisation) -> i32 {
-    if customisation.plot_frames.is_empty() {
-        1
-    } else {
+    if !customisation.label_styles.is_empty() || !customisation.sheet_notes.is_empty() {
+        CUSTOMISATION_LABEL_STYLES_VERSION.max(CUSTOMISATION_SHEET_NOTES_VERSION)
+    } else if !customisation.plot_frames.is_empty() {
         CUSTOMISATION_PLOT_FRAMES_VERSION
+    } else {
+        1
     }
 }
 
@@ -1613,6 +1796,51 @@ fn selected<'a>(
     Ok(selection)
 }
 
+/// A label style on one line: its name, kind and text always, every other
+/// member only where it differs from LabelStyle::default(). The members and
+/// that rule are those of a project's label style definition
+/// (serialization.rs, label_style_definition_to_json) - "color" spelled as it
+/// is there - so a style is the same text in a project and in a customisation.
+fn write_label_style(out: &mut Out, style: &LabelStyle) -> Status {
+    let d = LabelStyle::default();
+    let mut object = Object::open(out);
+    object.key(out, "name");
+    out.text(&style.name)?;
+    object.key(out, "kind");
+    out.word(word_of(&LABEL_KIND_WORDS, style.kind))?;
+    object.key(out, "text");
+    out.text(&style.text)?;
+    object.text(out, "textStyle", &style.text_style, &d.text_style)?;
+    object.real(out, "paperHeight", style.paper_height, d.paper_height)?;
+    if style.placement != d.placement {
+        object.key(out, "placement");
+        out.word(word_of(&LABEL_PLACEMENT_WORDS, style.placement))?;
+    }
+    if style.orientation != d.orientation {
+        object.key(out, "orientation");
+        out.word(word_of(&LABEL_ORIENTATION_WORDS, style.orientation))?;
+    }
+    object.real(out, "offset", style.offset, d.offset)?;
+    object.flag(out, "leader", style.leader, d.leader);
+    object.flag(out, "displace", style.displace, d.displace);
+    object.whole(out, "priority", style.priority, d.priority);
+    if let Some(color) = style.color {
+        object.key(out, "color");
+        out.text(&color.to_hex())?;
+    }
+    if style.marker != d.marker {
+        object.key(out, "marker");
+        out.word(word_of(&LABEL_MARKER_WORDS, style.marker))?;
+    }
+    object.real(out, "markerSize", style.marker_size, d.marker_size)?;
+    object.real(out, "minimumLength", style.minimum_length, d.minimum_length)?;
+    object.real(out, "interval", style.interval, d.interval)?;
+    object.real(out, "tickInterval", style.tick_interval, d.tick_interval)?;
+    object.real(out, "tickLength", style.tick_length, d.tick_length)?;
+    object.close(out);
+    Ok(())
+}
+
 /// A top-level member: on a line of its own, two blanks in.
 fn member(out: &mut Out, first: &mut bool, name: &'static str) {
     out.raw(if *first { "\n  \"" } else { ",\n  \"" });
@@ -1650,7 +1878,7 @@ fn write_definitions(
 }
 
 /// The layout, as docs/customisation.md states it: two blanks a level; the
-/// top-level members one a line; the entries of the six lists one a line; a
+/// top-level members one a line; the entries of the eight lists one a line; a
 /// definition's strokes one a line; everything else on its entry's line.
 fn written(customisation: &Customisation, options: &CustomisationWriteOptions) -> Result<String> {
     check_header(customisation)?;
@@ -1760,6 +1988,38 @@ fn written(customisation: &Customisation, options: &CustomisationWriteOptions) -
             let mut object = Object::open(&mut out);
             object.key(&mut out, "name");
             out.text(&frame.name)?;
+            object.close(&mut out);
+        }
+        out.raw("\n  ]");
+        out.entry = String::from(TOP_LEVEL);
+    }
+    if !customisation.label_styles.is_empty() {
+        member(&mut out, &mut first, "labelStyles");
+        out.raw("[");
+        for (i, style) in customisation.label_styles.iter().enumerate() {
+            out.entry = labelled("labelStyles", i, &style.name);
+            entry(&mut out, i);
+            write_label_style(&mut out, style)?;
+        }
+        out.raw("\n  ]");
+        out.entry = String::from(TOP_LEVEL);
+    }
+    if !customisation.sheet_notes.is_empty() {
+        member(&mut out, &mut first, "sheetNotes");
+        out.raw("[");
+        for (i, note) in customisation.sheet_notes.iter().enumerate() {
+            out.entry = labelled("sheetNotes", i, &note.name);
+            entry(&mut out, i);
+            let mut object = Object::open(&mut out);
+            object.key(&mut out, "name");
+            out.text(&note.name)?;
+            object.text(&mut out, "title", &note.title, "")?;
+            object.text(&mut out, "emphasis", &note.emphasis, "")?;
+            // A line an entry, as a notice is: a paragraph is a line of the
+            // file, and no one line is past the bound a long note would be.
+            object.key(&mut out, "text");
+            let lines: Vec<String> = note.text.split('\n').map(String::from).collect();
+            write_lines(&mut out, &lines)?;
             object.close(&mut out);
         }
         out.raw("\n  ]");
@@ -3440,6 +3700,12 @@ fn read_customisation(tree: &Tree, strokes: &mut [StrokesRead]) -> Result<Custom
     if let Some(frames) = members.find("plotFrames") {
         customisation.plot_frames = read_plot_frames(root, frames)?;
     }
+    if let Some(styles) = members.find("labelStyles") {
+        customisation.label_styles = read_label_styles(root, styles)?;
+    }
+    if let Some(notes) = members.find("sheetNotes") {
+        customisation.sheet_notes = read_sheet_notes(root, notes)?;
+    }
     let linestyles = members.find("linestyles");
     let symbols = members.find("symbols");
     let codes = members.find("codes");
@@ -3518,24 +3784,32 @@ fn read_customisation(tree: &Tree, strokes: &mut [StrokesRead]) -> Result<Custom
     Ok(customisation)
 }
 
+/// A member that came with version `since` of the format: a file that says it
+/// is older and holds it is refused, as a build of that version refuses it,
+/// so that this build and an older one agree on what an older file may hold.
+fn require_version_for(root: Json<'_>, member: &str, since: i32) -> Status {
+    let version = root.find("version").map_or(0, |version| version.as_u64());
+    if version < since as u64 {
+        return Err(refuse(
+            ErrorCode::ParseFailure,
+            TOP_LEVEL,
+            &format!(
+                "\"{member}\" is a member of version {since} of the format, and the file says it \
+                 is version {version}"
+            ),
+            "",
+        ));
+    }
+    Ok(())
+}
+
 /// The file's "plotFrames": a list of `{"name": ...}`, each name checked by
 /// check_header with the rest of the header. A member of version 2: a file
 /// that says it is version 1 and holds it is refused, as a version 1 build
 /// refuses it, so that this build and an older one agree on what a version 1
 /// file may hold.
 fn read_plot_frames(root: Json<'_>, frames: Json<'_>) -> Result<Vec<CustomisationPlotFrame>> {
-    let version = root.find("version").map_or(0, |version| version.as_u64());
-    if version < CUSTOMISATION_PLOT_FRAMES_VERSION as u64 {
-        return Err(refuse(
-            ErrorCode::ParseFailure,
-            TOP_LEVEL,
-            &format!(
-                "\"plotFrames\" is a member of version {CUSTOMISATION_PLOT_FRAMES_VERSION} of the \
-                 format, and the file says it is version {version}"
-            ),
-            "",
-        ));
-    }
+    require_version_for(root, "plotFrames", CUSTOMISATION_PLOT_FRAMES_VERSION)?;
     let mut out = Vec::new();
     for (index, item) in list_of(frames, TOP_LEVEL, "plotFrames")?
         .elements()
@@ -3545,6 +3819,118 @@ fn read_plot_frames(root: Json<'_>, frames: Json<'_>) -> Result<Vec<Customisatio
         let name = part.required_text("name")?;
         part.finish()?;
         out.push(CustomisationPlotFrame { name });
+    }
+    Ok(out)
+}
+
+/// One entry of "labelStyles": the members of a project's label style
+/// definition (write_label_style), each left out read as LabelStyle's
+/// default. What validate refuses of the style is check_header's to say.
+fn read_label_style(json: Json<'_>, place: String) -> Result<LabelStyle> {
+    let d = LabelStyle::default();
+    let mut members = Members::new(json, place)?;
+    let name = members.required_text("name")?;
+    let Some(kind) = members.optional_word("kind", &LABEL_KIND_WORDS)? else {
+        return Err(refuse(
+            ErrorCode::ParseFailure,
+            members.label(),
+            "has no \"kind\", which it must",
+            "",
+        ));
+    };
+    let text = members.required_text("text")?;
+    let text_style = members.text("textStyle", &d.text_style)?;
+    let paper_height = members.real("paperHeight", d.paper_height)?;
+    let placement = members.word("placement", &LABEL_PLACEMENT_WORDS, d.placement)?;
+    let orientation = members.word("orientation", &LABEL_ORIENTATION_WORDS, d.orientation)?;
+    let offset = members.real("offset", d.offset)?;
+    let leader = members.flag("leader", d.leader)?;
+    let displace = members.flag("displace", d.displace)?;
+    let priority = members.whole("priority", d.priority)?;
+    let color = match members.find("color") {
+        None => None,
+        Some(value) => {
+            let written = members.text_of("color", value)?;
+            match Color::from_hex(&written) {
+                Ok(color) => Some(color),
+                Err(_) => {
+                    return Err(members.wrong(
+                        "color",
+                        "must be #RRGGBB or #RRGGBBAA in hexadecimal",
+                        value,
+                    ));
+                }
+            }
+        }
+    };
+    let marker = members.word("marker", &LABEL_MARKER_WORDS, d.marker)?;
+    let marker_size = members.real("markerSize", d.marker_size)?;
+    let minimum_length = members.real("minimumLength", d.minimum_length)?;
+    let interval = members.real("interval", d.interval)?;
+    let tick_interval = members.real("tickInterval", d.tick_interval)?;
+    let tick_length = members.real("tickLength", d.tick_length)?;
+    members.finish()?;
+    Ok(LabelStyle {
+        name,
+        kind,
+        text,
+        text_style,
+        paper_height,
+        placement,
+        orientation,
+        offset,
+        leader,
+        displace,
+        priority,
+        color,
+        marker,
+        marker_size,
+        minimum_length,
+        interval,
+        tick_interval,
+        tick_length,
+    })
+}
+
+/// The file's "labelStyles", a member of version 3.
+fn read_label_styles(root: Json<'_>, styles: Json<'_>) -> Result<Vec<LabelStyle>> {
+    require_version_for(root, "labelStyles", CUSTOMISATION_LABEL_STYLES_VERSION)?;
+    let mut out = Vec::new();
+    for (index, item) in list_of(styles, TOP_LEVEL, "labelStyles")?
+        .elements()
+        .enumerate()
+    {
+        out.push(read_label_style(
+            item,
+            entry_label("labelStyles", index, item, "name"),
+        )?);
+    }
+    Ok(out)
+}
+
+/// The file's "sheetNotes", a member of version 3: each `{"name", "title",
+/// "emphasis", "text"}`, the text a list of lines joined by '\n'.
+fn read_sheet_notes(root: Json<'_>, notes: Json<'_>) -> Result<Vec<CustomisationSheetNote>> {
+    require_version_for(root, "sheetNotes", CUSTOMISATION_SHEET_NOTES_VERSION)?;
+    let d = CustomisationSheetNote::default();
+    let mut out = Vec::new();
+    for (index, item) in list_of(notes, TOP_LEVEL, "sheetNotes")?
+        .elements()
+        .enumerate()
+    {
+        let mut part = Members::new(item, entry_label("sheetNotes", index, item, "name"))?;
+        let name = part.required_text("name")?;
+        let title = part.text("title", &d.title)?;
+        let emphasis = part.text("emphasis", &d.emphasis)?;
+        let lines = part.required("text")?;
+        let text = lines_of(lines, part.label(), "text")?.join("\n");
+        part.finish()?;
+        out.push(CustomisationSheetNote {
+            name,
+            title,
+            text,
+            emphasis,
+        });
     }
     Ok(out)
 }

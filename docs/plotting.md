@@ -30,6 +30,7 @@ shares are "Sheets on the command line".
 | `generators.rs` | fit, grid, strips, cross sections, sheets from plot frames, the smart layout |
 | `sheet_json.rs` | the versioned JSON a project stores its sheets in |
 | `sheet_commands.rs` | the undoable edits, the logo import, the project's field values |
+| `north_arrow.rs` | the north arrow's styles and the MGA words read from the project's coordinate system ("The north arrow") |
 
 `crates/katana_cad/src/document.rs` gains `sheet_set()`, `sheet_set_status()` and
 `set_sheet_set()`, and `plot.rs` gains the finer sheet scale ladder
@@ -85,6 +86,7 @@ furniture.
 | `hidden_layers` | a `katana_cad::layer_overrides::LayerOverrides`, the same value a plan view uses to hide layers |
 | `title` | empty: `automatic_title` (`PLAN 1:500`, `LONG SECTION H 1:500 V 1:50`, `CROSS SECTION CH 120.000`) |
 | `north_arrow`, `scale_bar` | furniture flags for the painter |
+| `north_style` | how the north arrow is drawn: `Plain`, or `Mga` with the project's MGA zone and a GDA mark under it; `None` follows the sheet's frame ("The north arrow") |
 | `locked` | tiling and snapping leave the viewport alone |
 | `text` | a Notes panel's text; an Image panel's asset file name |
 | `marks` | world lines drawn over the view: match lines and a key plan's sheet outlines (`WorldMark`) |
@@ -225,10 +227,12 @@ unbranded default.
 **Where a frame comes from.** A frame is data compiled into Katana beside
 the default (`COMPILED_IN_FRAMES` in `crates/katana_cad/src/plotting/frame.rs`,
 `resources/plot_frames/<name>.json`), in the same model as
-`a3_landscape.json`, read by the same parser (`parse_frame`), with two
+`a3_landscape.json`, read by the same parser (`parse_frame`), with three
 members the default does not need: `user_slots`, the cells a sheet fills
 with the user's own (absent: logo, organisation and notes, as the default
-always had), and a line's `fill_hex`, the colour its shape is filled with.
+always had), a line's `fill_hex`, the colour its shape is filled with, and
+`north_style`, the north arrow the plans on its sheets draw when they choose
+none (absent: plain; "The north arrow").
 `tools/title_frame_from_tbf.py` makes one from a title block file (`.tbf`):
 every line with its points (an arc drawn as pieces within 0.005 mm of it),
 colour, weight, dash and fill; every text with its position plus its offset
@@ -237,14 +241,20 @@ the fields its tokens name, in the default frame's names; every symbol; the
 sheet's size and margins. What the file does not hold it takes from
 arguments, never by guessing: the cells (`--cells-from`, a frame of the same
 layout), the colour names of the program that drew it (`--palette-from`,
-`--palette`) and the user slots (`--user-slots`). The NSW frame was made so:
+`--palette`), the user slots (`--user-slots`) and the north arrow its plans
+draw (`--north-style`, written only when given). The NSW frame was made so:
 
 ```text
 python -I tools/title_frame_from_tbf.py <the owner's title block file>.tbf \
     resources/plot_frames/nsw_a3_utility_cross_section.json \
     --cells-from resources/plot_frames/a3_landscape.json \
-    --palette-from resources/plot_frames/a3_landscape.json
+    --palette-from resources/plot_frames/a3_landscape.json \
+    --north-style mga
 ```
+
+(`--north-style mga` was added on 2026-12-09 with the member itself, by
+hand to the committed file, where the converter now puts it: the owner's
+utility plans on that frame carry the MGA arrow.)
 
 The converter was checked against the default frame, which was measured from
 the same file by hand: every one of the default's 145 items has its twin in
@@ -387,6 +397,28 @@ the first step at or above `needed`: the largest standard scale at which
 something needing 1:`needed` still fits. Beyond 1:50 000 it returns `needed`
 itself, as `fit_scale` does.
 
+**Round scales for a map that is read, not measured.** An overview's key plan
+is read off the title block ("1:6500") and never scaled off with a rule, and
+on the ladder it would jump from 1:5000 to 1:10 000, drawing the sheets at
+two thirds of the size the paper holds. So a key plan of a series
+(`reads_round_scale`) fits itself on a second, finer rule,
+`round_scale_at_least(needed)` in `crates/katana_cad/src/plot.rs`: the ladder's
+own steps up to 1:100, whole hundreds to 1:1000, steps of 250 to 1:5000, of
+500 to 1:20 000, and whole thousands beyond. Worked: 6437 is 1:6500, 1180 is
+1:1250, 1001 is 1:1250, 5001 is 1:5500, 20 001 is 1:21 000 (the tests in
+`crates/katana_cad/tests/road_sheet_verbs/sheet_series.rs`). The steps grow
+with the scale so that each is a number a person says easily and none is
+more than about a tenth larger than needed. Rejected: the ladder for these
+too (a key plan at half the size it could be is the complaint); any
+denominator at all, 1:6437 (correct but unreadable, and a scale bar of
+odd lengths).
+
+The scale bar under any scale is round by its own rule: its length is 1, 2
+or 5 times a power of ten metres, at most 50 mm of paper, cut in four cells
+(1 and 2) or five (5) and labelled at its ends and middle - at 1:6500, 200 m
+in cells of 50 m labelled 0, 100 and 200 m - so a round scale needed no
+change there.
+
 ## Layout: the presets, the ranks, snapping
 
 `tile_viewports(sheet, preset)` lays a sheet's viewports into one of the
@@ -518,6 +550,43 @@ Example: a straight 1000 m alignment at 1:500 with 20 m of overlap gives six
 strips (0, 172.5, 345, 517.5, 690 and 862.5 to 1000), each rotated to the
 alignment's bearing. The first strip's match line crosses at CH 172.500.
 
+**North-up tiles along an alignment: `along_sheets(alignment, name, {scale,
+overlap_m, from/to chainage})`.**
+- Each tile is a plan at the scale, NEVER turned: north is up on every
+  sheet.
+- A tile shows the alignment's next stretch: the longest that fits the tile
+  with a twentieth of its width and height to spare each side (the strips'
+  0.9). A longer stretch never fits where a shorter one does not (its extent
+  only grows), so the end is found by halving, to a tenth of a micrometre.
+- The next tile starts `overlap_m` back along the alignment, so neighbours
+  both show that much of it; 10 m when not given (`ALONG_OVERLAP_M`, about a
+  twentieth of a 1:500 tile, enough for a pit at one sheet's edge to be whole
+  on the next).
+- A tile is centred on its stretch's middle chainage, so the alignment runs
+  through its middle, wherever the stretch then stays inside it (always on a
+  straight); round a tight bend, on the middle of the stretch's extent.
+- A match line crosses the alignment square at the middle of each overlap,
+  `MATCH LINE CH 182.500`, leading to the neighbour.
+- Refused: a scale that is not positive, an overlap of a tile's room or more
+  (each tile must move on), an empty chainage range.
+
+Example: the straight road (0,0)-(600,450) at 1:500 on A3, 750 m along
+(0.8, 0.6). A tile is 192.5 x 125 m and holds 173.25 x 112.5 m of road, so
+the rise limits a stretch to 112.5 / 0.6 = 187.5 m. The tiles are 0-187.5,
+177.5-365, 355-542.5, 532.5-720 and 710-750, centred at (75, 56.25),
+(217, 162.75), (359, 269.25), (501, 375.75) and (584, 438)
+(`sheet_series::along_tiles_cover_a_straight_diagonal_road_north_up_each_overlapping_the_next_by_ten_metres`).
+
+Why north-up tiles and not turned strips for utility plans: a utility plan is
+read against the ground - the cadastre, the aerial photograph, the other
+utility plans and the dial-before-you-dig plans, all drawn north up - and a
+reader on site lays the sheet the way the street runs from the north arrow,
+the same arrow on every sheet. A strip turned to the road's bearing fits the
+road on fewer sheets, but the owner's utility sets (66 A3 sheets for one
+corridor) are north-up tiles, and a reader turning every sheet to find north
+is the cost the strips' saving buys. Strips stay for road design, where the
+long section under the plan wants the road left to right.
+
 **Cross sections: `crossSectionSheets(alignment, name, {interval or stations,
 halfWidth, rows, columns, scale, exaggeration, surfaces})`.**
 - The stations follow the rule of `katana_cad::section::section_stations`: every interval
@@ -639,6 +708,127 @@ Examples:
   of cross sections (eleven sections, eight to a sheet).
 - The same road on auto is one plan-and-profile sheet at 1:5000.
 
+## Series and their overviews
+
+One set may hold several series. The owner's utility survey of a corridor is
+66 A3 sheets: a utilities overview (sheet 1) and 32 plans of the services
+but drainage (2 to 33), then a drainage overview (34) and 32 plans of the
+drainage alone (35 to 66). Each series' plans hide the other series' layers.
+
+**The series.** `Sheet::series` is a name ("utilities", "drainage"), empty
+for none. It is stored in the set's JSON as `series`, left out when empty.
+Numbering stays the whole set's: sheet 35 is "35" of 66, not "2" of the
+drainage, because the set is issued and referred to as one.
+- Every `GENERATE` kind but the register takes `series=` (the sheets it makes
+  are of it) and `hidden=layer,layer`: every view it makes that draws the
+  drawing (plans, key plans, sections) hides those layers and everything
+  beneath them, the viewport's own `hidden_layers` that `VIEW SET hidden=`
+  sets. A key plan it makes is of the series too.
+- `SHEET SET n series=name` moves a sheet into a series; `series=""` takes it
+  out. `SHEETS LIST` and every sheet line end `series="name"` for a sheet of
+  one, and say nothing for a sheet of none, so the lines of a set without
+  series are what they were.
+- The register is the cover of the whole set and takes no series.
+
+**A key plan of a series** (`Viewport::series`, set by `VIEW SET id
+series=`):
+- outlines only the plans of the sheets of that series
+  (`key_plan_outlines_in`), numbered as the whole set numbers them;
+- draws them in the overview's look: thin (0.25 mm) dashed black outlines,
+  unfilled so the imagery under them reads, each labelled "Sheet N"
+  (`outline_caption`) in 2.5 mm bold black on a white ground;
+- when automatic, fits them at a round scale (`round_scale_at_least`, "The
+  sheet scale ladder"), and so does `VIEW FIT` and `ARRANGE MATCHSCALE`'s
+  measure of it (`drawn_scale`).
+
+A key plan of no series keeps the red outlines, the blue "you are here", the
+bare numbers and the ladder ("The live key plan"), so every set made before
+draws as it did. Rejected: a separate switch for the look. The look follows
+from what the key plan is for: one of a series is an overview's map, read by
+someone finding which sheet to turn to; one of the whole set is an inset
+saying where this sheet is.
+
+### The overview of a series
+
+`overview_sheet({series, notes, scale, paper})` makes ONE sheet, of the
+series, named "<SERIES> OVERVIEW":
+- **Left**, a column 120 mm wide on A3 (at most two fifths of the tiling area
+  on smaller paper) of notes views, stacked top to bottom with the 3 mm
+  gutter, each as tall as its words need. The last stands at the foot of the
+  column, as a plan's numbered notes stand at the foot of the reference
+  overview, the room left over above it. Notes that together need more than
+  the column are all shrunk alike.
+- **Right**, a key plan of the series filling the rest of the tiling area,
+  automatic in centre, and in scale unless `scale=` fixes one, with a north
+  arrow and a scale bar.
+
+A note's height is estimated as the painter sets it: under its heading (9 mm)
+or its 2.5 mm margin, a line per wrap of each paragraph at 0.75 of the
+capitals' height a letter (Arial at the painter's 0.9 width averages 0.63 for
+mixed text and 0.84 for capitals), the margin below. An estimate cannot be
+exact without the fonts, which the headless generator has not got; the
+painter sets text that does not fit smaller, so a note too short is
+smaller, never cut.
+
+`GENERATE overview series=name [notes=a,b,...|none] [scale=auto|n]
+[hidden=...] [paper= orientation= frame=]` puts it BEFORE the first sheet of
+the series, as one step (`GENERATE_SHEETS`), and replies where it went, how
+many notes it has, how many sheets its key plan outlines and the scale that
+comes to headless (`overview series="drainage" notes=3 outlines=5
+scale=3000`), then the sheet. Refused: no `series=`; a series no sheet is of
+(`NotFound`, naming the set's series); a note the customisation does not
+offer (`NotFound`, naming those it does); `replace=on`.
+
+**The notes come from the customisation.** `CustomisationState::sheet_notes`
+lists the notes a customisation offers: a name, a title, the text and an
+emphasis (`CustomisationSheetNote`). The NSW customisation names its
+overview notes `sui-classification` (the AS 5488.1 classification, on grey),
+`plan-warnings` (bold), `pothole-warning` (red), `extent-investigation` and
+`extent-potholing` (legend boxes framed magenta and green) and `plan-notes`
+(the numbered notes). Without `notes=` an overview takes those of these
+names the customisation in use offers, in that order
+(`DEFAULT_OVERVIEW_NOTES`); one that offers none gets an overview that is
+all key plan. With `notes=` it takes exactly those named, in any letter
+case, in the order given, and refuses one not offered; `notes=none` takes
+none. A note is copied onto the sheet, so editing it there edits the sheet's
+copy only, as a frame's text is the sheet's own once placed.
+
+**The notes view** prints what a note needs:
+- its `title` as its heading, underlined; a plain notes view with none still
+  says NOTES, an emphasised one with none has no heading (`note_heading`): a
+  warning or a legend box is its own words;
+- `emphasis` (`Viewport::emphasis`, `VIEW SET id emphasis=`; `note_look`
+  reads it): `bold`; `warning`, red and bold; `shaded`, a light grey ground;
+  `boxed-magenta`, `boxed-green` (and `boxed-red`, `-blue`, `-black`), a
+  0.5 mm frame of that colour with the text centred in it at 3 mm, as a
+  legend box naming what an outline of that colour on the plan means. The
+  words a person reaches for are read too ("red", "grey", "plain");
+  `note_emphasis_from` stores the name. An emphasis a later version wrote
+  and this one does not know is drawn plain;
+- an emphasised note draws its own edge (its ground, its frame, or none) and
+  is not boxed in black as every other view is;
+- text that does not fit at its size is set smaller a tenth at a time, down
+  to 1.2 mm capitals (`NOTE_SMALLEST_CAP_MM`), before any line is left out.
+  Before, a long note was cut off silently.
+
+Why the overview is a generator and not a template sheet: what it shows
+depends on the set - which sheets are the series', where their plans lie,
+the scale that holds them, which notes the customisation offers - and every
+one of those changes as the set is worked on. A generator lays it out from
+the set as it is, its key plan stays live, and it is one line for an agent,
+as every other layout is. A template would have to be edited by hand to the
+series each time; a fixed copy of the key plan would go stale at the first
+moved tile.
+
+The tests are `crates/katana_cad/tests/road_sheet_verbs/sheet_series.rs` (the
+tiles worked by hand, series and hidden layers, the overview, its notes and
+its round scale, the refusals, the JSON, the key plan's filter and caption,
+the round scales), the dialog's in
+`crates/katana_window/tests/sheet_editor/generate_dialog.rs`, the notes' look in
+`sheet_painter::an_emphasised_note_is_shaded_framed_or_red_and_draws_its_own_edge`, and
+`cli.generate_along_and_an_overview_lay_out_a_series_with_its_key_plan_first`
+and `cli.an_overview_refuses_a_sheet_note_the_customisation_does_not_offer`.
+
 ## Storage and undo
 
 **No schema change.** The set is stored as versioned JSON under the
@@ -676,6 +866,19 @@ this one keeps them intact.
   those sheets (`CommandRejected`) and keeps the text as it was. A new member
   that must survive being saved by an older build also needs a version
   increase.
+- **Members added since, at version 1**: a sheet's `series`, and a view's
+  `series` (key plans) and `emphasis` (notes) ("Series and their
+  overviews"), and a view's `north_style` ("The north arrow"), as the page
+  setup's `frame` was. Each is
+  left out at its default, empty, so a set without them is written byte for
+  byte as before and an older build reads every set this one writes. The
+  version was not raised: raising it would make every older build refuse
+  every set this one saves, series or none, while all an older build loses
+  by saving one with series is the series - the sheets, their plans and
+  their notes' words stay - and the owner's sets are made and issued in one
+  build. A set written before them reads as of no series (a test reads one),
+  and its views follow their frames' north arrows, which on every frame but
+  the utility frame is the plain arrow they had.
 
 **Undo.**
 - `Document::set_sheet_set(set, step_name)` is the one way in. It records the
@@ -813,9 +1016,13 @@ editor shows exactly what plots. It reads no widget and keeps its caches
 
   200 dpi and 8 megapixels.
 - **Legend, notes, image.** What the sheet's plans show, a sample each as
-  it prints ("The smart legend", below); wrapped notes; a project image
+  it prints ("The smart legend", below); wrapped notes, headed by their
+  title and set as their emphasis says ("Series and their overviews"),
+  smaller rather than cut off when they do not fit; a project image
   fitted.
-- **Furniture.** North arrow (pointing where world +Y is on the paper),
+- **Furniture.** North arrow (pointing where world +Y is on the paper; in
+  the MGA style with the grid's name and the datum's mark under it, "The
+  north arrow"),
   scale bar (1, 2 or 5 times a power of ten, at most 50 mm), and the view's
   title underlined in its bottom-left corner.
 - **Problems.** A viewport that cannot be drawn - no such alignment, no
@@ -855,8 +1062,8 @@ beside the drawing:
   clipboard, the paper grid and the rulers are in "Editing on the canvas".
   A drag is ONE command, committed on release.
 - **Properties** on the right: a viewport's title, scale (or Auto),
-  rotation, centre, exaggeration, alignment and chainages, north arrow,
-  scale bar, hidden layers (plans and sections), text, picture, lock, and
+  rotation, centre, exaggeration, alignment and chainages, north arrow and
+  its style, scale bar, hidden layers (plans and sections), text, picture, lock, and
   its place on the paper; or, with nothing selected, the sheet's paper,
   orientation, frame and legend block, Choose Paper, and a table of every
   field the frame prints with this sheet's overrides.
@@ -891,6 +1098,7 @@ and still make their one `edit_viewport` step themselves.
 | Cross sections: At chainages with the list, or Every with the interval | `sheetSectionsAtChainages`, `sheetSectionStations`, `sheetSectionsEvery`, `sheetSectionInterval` | `interval=0 stations=a,b,c`, or `stations="" interval=m`, and with no range yet `from=` and `to=` the alignment's whole length: the painter cuts a list when there is one and an interval only over a range (`viewport_stations`) |
 | Hidden layers... on plans, key plans, long sections and cross sections | `sheetViewportHiddenLayers`; its dialog `sheetHiddenLayersDialog`, `sheetHiddenLayersList`, `sheetHiddenLayersOk` | `VIEW SET id hide="a" show="b"`, only what the ticks changed, so an entry that is no layer of its own (a parent path) is kept |
 | An image view's Browse... | `sheetImageName`, `sheetImageBrowse` | `VIEW SET id file="path"`: copied into the project's assets (`import_image_asset`, up to 32 MB) and named in one step; a headless session opens no file dialog and names the verb |
+| A plan's or key plan's North style: As the frame, Plain, MGA zone and GDA mark | `sheetViewportNorthStyle` | `VIEW SET id northstyle=frame\|plain\|mga` ("The north arrow") |
 | Choose Paper for This Scale | `sheetChoosePaper`; its dialog below | `SHEET SUGGESTPAPER n scale=... apply=on` |
 | Generate Sheets... | `sheetGenerate`; its dialog below | `GENERATE kind ...` |
 
@@ -908,10 +1116,11 @@ option `GENERATE` takes, and shows the line OK will run
 (`sheetGenerateLine`) as the choices change; a line that cannot be typed (a
 list of chainages that are not numbers, a window with no breadth) disables
 Generate (`sheetGenerateOk`) and says why there. The fields:
-- `sheetGenerateLayout` (fit, grid, strips, profile, sections, frames,
-  register), `sheetGeneratePaper`, `sheetGenerateOrientation` and
+- `sheetGenerateLayout` (fit, grid, strips, along, profile, sections, frames,
+  register, overview), `sheetGeneratePaper`, `sheetGenerateOrientation` and
   `sheetGenerateFrame` for every layout that takes them, the register and
-  the plot frames included (the frames take only `frame=`).
+  the plot frames included (the frames take `frame=`, and the series and
+  hidden layers below).
 - `sheetGenerateArea` for a fit and for tiles: the whole drawing, the
   current plan view (offered only when the window has one: what it shows,
   `SheetEditor::plan_view_area`), or a window typed in
@@ -932,7 +1141,22 @@ Generate (`sheetGenerateOk`) and says why there. The fields:
   1, 2, 5, 10, 20).
 - `sheetGenerateModel3d` and `sheetGenerateLegend` for a fit and a profile;
   `sheetGenerateRotate` for a fit of an area with no sections;
-  `sheetGenerateReplace` for all but the register.
+  `sheetGenerateReplace` for all but the register and an overview.
+- "Plan tiles along an alignment, north up" (`GENERATE along`) takes the
+  alignment, a fixed scale (Auto makes no line and says to choose one), the
+  overlap and the chainages.
+- `sheetGenerateSeries` (`series=`) and `sheetGenerateHidden` (`hidden=`, the
+  layers typed with commas, spaces and empty names dropped) for every layout
+  but the register; "Overview of a series" (`GENERATE overview`) needs the
+  Series, and takes `sheetGenerateNotes` (`notes=`; empty is the
+  customisation's overview notes, `none` none). An overview is put before
+  the first sheet of its series, and the editor shows that sheet.
+
+The sheet's own properties take its Series (`sheetSeries`, run as `SHEET SET
+n series="..."`); a key plan's, its Series (`sheetViewportSeries`, `VIEW SET
+id series="..."`); a notes view's, its Emphasis (`sheetViewportEmphasis`:
+plain, bold, a warning in red, a grey ground, boxed in magenta or green;
+`VIEW SET id emphasis=...`). Its title is the Title every view has.
 
 The line writes out every option the layout takes, so it says the whole
 choice: "The drawing, fitted" with a window, a snapshot and no legend is
@@ -995,7 +1219,7 @@ Only plotting needs the window, because it paints.
 | `SHEET NEW [name] [paper=A1] [portrait] [frame=off] [legendblock=off] [at=n]` | a blank sheet, at the end or at position n; no name numbers it | `ADD_SHEET` |
 | `SHEET REMOVE n` / `MOVE n to` / `COPY n` | `remove_sheet`, `move_sheet`, `duplicate_sheet` | `REMOVE_SHEET`, `MOVE_SHEET`, `DUPLICATE_SHEET` |
 | `SHEET RENAME n name` | | `RENAME_SHEET` |
-| `SHEET SET n [paper=] [orientation=] [frame=on\|off\|name] [legendblock=on\|off] [name=]` | the sheet's paper and frame; `on` is the set's frame, a name a frame on offer | `EDIT_SHEET` |
+| `SHEET SET n [paper=] [orientation=] [frame=on\|off\|name] [legendblock=on\|off] [name=] [series=]` | the sheet's paper and frame; `on` is the set's frame, a name a frame on offer; `series=` the series it is of, `""` none ("Series and their overviews") | `EDIT_SHEET` |
 | `SHEET FIELD n field [value]` | the sheet's own value for a field its frame prints (`sheet_number`, `scale`...); `""` clears it; no value prints it, marked `automatic` when the sheet has none | `SET_SHEET_FIELD` |
 | `SHEET SUGGESTPAPER n [scale=n\|auto] [apply=on]` | the smallest paper that holds what the sheet's main plan (`main_plan_of`) shows at its drawn scale or `scale=` (`fit_paper_to_viewport`): `sheet 1 view=vp1 scale=500 paper=A0 orientation=landscape frame=a3_landscape fill=0.761`; `apply=on` puts the sheet on it (`choose_paper_for_scale`) | `CHOOSE_PAPER` with `apply=on` |
 | `VIEW ADD n kind [option=value...]` | a view placed as the editor's Add View places one, then given the options | `ADD_VIEWPORT` |
@@ -1011,6 +1235,7 @@ Only plotting needs the window, because it paints.
 | `ARRANGE MATCHSCALE from id id ...` | `match_scale`: the views take the scale `from` is drawn at (an automatic plan's as the painter resolves it) | `MATCH_SCALE` |
 | `GENERATE kind [option=value...] [replace=on]` | a generator's sheets, appended, or in place of every sheet | `GENERATE_SHEETS` |
 | `GENERATE register [paper=] [portrait] [frame=]` | the drawing register and the revision table on a cover put first (`add_register_sheet`); refused when the set has one, and with `replace=on` | `ADD_REGISTER_SHEET` |
+| `GENERATE overview series=name [notes=a,b\|none] [scale=auto\|n] [hidden=]` | the series' overview put before its first sheet (`overview_sheet`, "Series and their overviews"); refused with `replace=on` | `GENERATE_SHEETS` |
 | `TITLEBLOCK [LIST]` | every shared title-block value, the logo and the revisions | |
 | `TITLEBLOCK field [value]` | reads or sets one value | `EDIT_TITLE_BLOCK` |
 | `TITLEBLOCK REVISION [LIST]` | the revisions, one a line | |
@@ -1048,8 +1273,11 @@ View sets one up (`default_viewport`):
 | `ve=` | sections | vertical exaggeration |
 | `tilt=deg` | 3D | 1 to 89 |
 | `north=on\|off`, `scalebar=on\|off` | plan, key plan | |
+| `northstyle=plain\|mga\|frame` | plan, key plan | how the north arrow is drawn; `frame` follows the sheet's frame. The reply adds a `north` record: the style drawn, `from=view` or `from=frame`, and for `mga` the `label=` and `datum=` the project's coordinate system gives ("The north arrow") |
 | `grid=none\|ticks\|crosses\|lines`, `gridinterval=m\|auto` | plan, key plan | the coordinate grid ("The coordinate grid") |
 | `legend=this_sheet\|whole_set\|whole_drawing` (or `scope=`) | legend | what the legend lists ("The smart legend") |
+| `series=name` | key plan | only that series' sheets, "Sheet N", a round scale ("Series and their overviews"); `""` every sheet |
+| `emphasis=plain\|bold\|warning\|shaded\|boxed-magenta\|boxed-green` | notes | how the text is set (`note_look`); `red`, `grey` and `boxed-red`, `-blue`, `-black` are read too |
 | `revisions=n\|all` | revisions | the newest n revisions, or every one |
 | `locked=on\|off`, `title=text` | all | an empty title is the automatic one |
 | `text=text` | notes, image | |
@@ -1068,10 +1296,12 @@ is fixed: remove it and add another.
 | `fit` | `smart_layout` of the drawing, `area=` or `alignment=`; with `rotate=on`, `smart_layout_rotated` | `scale=auto\|n`, `model3d=on`, `legend=on`, `interval=`, `halfwidth=`, `rotate=on\|off`, `empty=on\|off` |
 | `grid` | `grid_sheets` over the drawing or `area=`, tiles with nothing drawn in them left out | `scale=500`, `overlap=m`, `keyplan=on\|off`, `empty=on\|off` |
 | `strips` | `strip_sheets` at a fixed scale; on `auto`, the whole alignment fitted on one sheet (`smart_layout`) | `alignment=`, `scale=`, `overlap=`, `from=`, `to=`, `keyplan=` |
+| `along` | `along_sheets`: north-up tiles following the alignment, each overlapping the next | `alignment=`, `scale=500` (fixed; `auto` refused), `overlap=10`, `from=`, `to=` |
 | `profile` | `smart_layout`, plan and profile | `alignment=`, `scale=`, `interval=`, `halfwidth=`, `model3d=`, `legend=` |
 | `sections` | `cross_section_sheets` | `alignment=`, `interval=` or `stations=`, `halfwidth=`, `rows=`, `columns=`, `scale=`, `ve=auto\|n` |
 | `frames` | `sheets_from_plot_frames`, and the frames skipped, with the reason | `frame=on\|off` |
 | `register` | `add_register_sheet`: a cover first in the set, the drawing register beside the revision table | `paper=`, `portrait`, `frame=` |
+| `overview` | `overview_sheet`: the series' notes and key plan, before its first sheet | `series=` (needed), `notes=`, `scale=auto\|n`, `hidden=` |
 
 `GENERATE fit rotate=on` turns the plan to fill the sheet, as the Generate
 dialog's "Rotate the drawing to fill the sheet" always did (see "In the
@@ -1102,7 +1332,9 @@ plan leads nowhere. Why the option is kept: a fixed sheet grid, the same
 over every issue of a drawing, needs its empty tiles too.
 
 All kinds but `frames` also take `paper=`, `portrait` or `landscape`, and
-`frame=`. `alignment=` may be left out when the drawing has only one. An
+`frame=`; all but `register` take `series=name` and `hidden=layer,layer`
+("Series and their overviews"). `alignment=` may be left out when the
+drawing has only one. An
 option the kind does not take is refused, and the reply lists the ones it
 does. The document holds neither the surfaces a section samples nor
 the imagery a plan draws, so the front end supplies them
@@ -1263,7 +1495,7 @@ viewport's in the order `preflight_checks()` lists them.
 | `viewport.overlap` | Warning or Info | a viewport covers part of an earlier one; a panel set wholly inside a view is an inset (Info) |
 | `viewport.too-small` | Info | smaller than its kind's minimum (the tiling table above) |
 | `scale.invalid` | Error | a fixed scale that is not a positive number; an automatic one with nothing to fit and no usable stored scale |
-| `scale.non-standard` | Info | a fixed scale not on `SHEET_SCALES`; the fix names the steps either side |
+| `scale.non-standard` | Info | a fixed scale not on `SHEET_SCALES`; the fix names the steps either side. A key plan of a series fixed at a round scale (1:6500, `round_scale_at_least`) is standard for what it is and not reported |
 | `plan.alignment-missing` | Warning | a plan or key plan follows an alignment the drawing does not have |
 | `plan.empty` | Warning | nothing a plan or key plan draws is in its window |
 | `plan.surface-style` | Warning | a plan's window reaches a visible surface whose style cannot be drawn in whole: its contours are too fine to trace (`katana_cad::terrain::surface_plan::surface_style_problems`), so the plot would be without them; the subject is the surface, the message names it, its style and why |
@@ -2025,6 +2257,9 @@ sheet plots, worked out without drawing it.
   stronger blue fill.
 - The numbers go on last, so no fill covers one. Each is sized to its
   outline (1.2 to 3 mm capitals), so a small sheet's number stays inside it.
+- A key plan of a series is drawn otherwise - only that series' sheets,
+  dashed black, "Sheet N", at a round scale - as "Series and their
+  overviews" says.
 
 A key plan's stored `SheetOutline` marks are no longer drawn, since they are
 the stale copies. Its other marks, match lines, still are. The editor's Add
@@ -2050,6 +2285,85 @@ sheet 3 at x 200..250, y 162.5..187.5 on the paper, numbered 2 and 3. Pan sheet
 3's plan 100 m north and its outline is 50 mm higher at the next paint. Move
 sheet 3 ahead of sheet 2 and the same outline reads 2. Put a key plan on
 sheet 2 and sheet 2's own outline is the blue one.
+
+## The north arrow
+
+A plan's or key plan's north arrow (`Viewport::north_arrow`) points where
+the world's +Y is on the paper: grid north. It is drawn in one of two
+styles (`north_arrow::NorthStyle`, `crates/katana_cad/src/plotting/north_arrow.rs`):
+
+- **Plain**, the arrow every sheet had: a circle, an arrowhead half filled,
+  "N" at its tip.
+- **MGA**, the arrow of the owner's utility plans, which are north up: the
+  same arrow, with the grid's name under it ("MGA Zone 56") and the datum's
+  mark under that - "GDA" over "2020" (or "94") in a rounded box.
+
+**The words come from the project's coordinate system, never from a typed
+label.** `north_arrow::north_words` reads the code the project stores
+(`EPSG:7856`, `project_crs.rs`) and nothing else: EPSG:7846 to 7859 are
+GDA2020's MGA zones 46 to 59 and EPSG:28348 to 28358 GDA94's zones 48 to 58
+(the register's codes, 7800 + zone and 28300 + zone, the zones
+`project_crs.rs` offers). Any other system - geographic, UTM, Albers, a WKT
+or PROJ string with no code, or none at all - is labelled "Grid North" with
+no datum mark: no zone is read from words or guessed. The one rule serves
+the window, the PDF and every reply, so a plan cannot name a zone its
+coordinates are not in. Rejected: a label typed on the view or the frame
+("MGA Zone 56" as text). It goes stale silently - a project moved to
+another zone, a sheet set appended from another job, or GDA94 work
+re-issued in GDA2020 keeps the old words over new coordinates, and nothing
+checks them. The project's system
+is already set, once, and already printed in the title block; the arrow
+says the same thing from the same place. The title block's own
+`coordinate_system` text (`SheetDefaults`) is not read: it is free text for
+a person ("MGA2020 Zone 56"), and reading the zone out of it would be the
+guess refused above.
+
+**A view's style or its frame's.** `Viewport::north_style` is the view's
+choice, or `None` to follow its sheet's frame: `Frame::north_style`, the
+frame description's `north_style` member (plain when absent). The utility
+frame (`resources/plot_frames/nsw_a3_utility_cross_section.json`) says
+`mga`, so a plan on it carries the MGA words unasked; the default frame
+says nothing, so every existing sheet keeps its plain arrow. The frame
+counted is the one the sheet is DRAWN in (`north_arrow::sheet_north_style`,
+through `frame::frame_drawn_as_itself`, the rule `resolve_sheet_frame`
+follows): a sheet naming the utility frame under a customisation that does
+not offer it is drawn in the default frame, with the default's plain arrow.
+No frame (an empty id, portrait paper) is plain. `effective_north_style` is
+the one answer, for the painter and the verb's reply.
+
+**Drawn.** The painter (`crates/katana_window/src/sheet_painter.rs`) puts
+the words in a column under the arrow: the label 1.2 mm under the circle,
+1.6 mm capitals, then the 8 x 6 mm mark, "GDA" and the year in 1.5 mm bold
+capitals. The column is centred on the arrow and moved left only as far as
+keeps a wide label 1.5 mm inside the view; the arrow never moves, so
+changing the style changes nothing above the words. The whole column is
+knocked out white, and a coordinate grid's labels keep off it as they keep
+off the plain arrow (`north_box`).
+
+**Surfaces.**
+- Command line, CLI and MCP: `VIEW SET id northstyle=plain|mga|frame` (and
+  `VIEW ADD ... northstyle=`), one `EDIT_VIEWPORT` step. The view's line
+  ends `northstyle=mga` when the view chose one; the reply adds a record
+  saying what will be drawn and why: `north view=vp1 style=mga from=view
+  label="MGA Zone 56" datum="GDA 2020"`, or `from=frame`, or `datum=none`
+  off MGA. Anything else is refused: `northstyle= is plain, mga or frame`.
+- Window: the North style list of a plan's properties
+  (`sheetViewportNorthStyle`: As the frame, Plain, MGA zone and GDA mark),
+  which runs that line.
+- Stored: the view's `north_style` in the set's JSON, left out when it
+  follows its frame (version 1 kept; "Storage and undo").
+
+The tests are `crates/katana_cad/tests/plotting/north_arrow.rs` (the words
+for each kind of system, the frames' styles, the JSON),
+`crates/katana_cad/tests/road_sheet_verbs/north_style.rs` (the verb, its
+reply and refusals), the painter's
+`sheet_painter::the_mga_arrow_writes_the_projects_zone_and_a_gda_mark_under_an_arrow_that_stays_put`,
+`sheet_painter::a_project_off_mga_is_labelled_grid_north_and_has_no_gda_mark` and
+`sheet_painter::a_plan_on_the_utility_frame_carries_the_mga_words_unless_it_chose_the_plain_arrow`,
+the editor's
+`sheet_view_options::a_plans_north_style_is_chosen_in_its_properties_as_a_view_set_line`,
+and `cli.view_set_northstyle_mga_names_the_projects_mga_zone_and_gda_mark`
+and `cli.view_set_refuses_a_north_style_that_is_not_one`.
 
 ## Section smarts
 
@@ -2592,6 +2906,16 @@ The tests are `crates/katana_cad/tests/plotting/viewport_edits.rs` and
   `tools/title_frame_from_tbf.py`, a developer's tool, and its frame
   compiled in; the program itself does not read one, so a user cannot yet
   bring their own frame without a build.
+- **The MGA arrow on a turned plan.** The words sit under the arrow's
+  circle; on a plan turned so far that north points down the page, the "N"
+  at the arrow's tip falls among them. The owner's plans on that style are
+  north up, so the column is not moved for it; a turned plan that needs the
+  words would need the column placed clear of the "N" (below it, or beside
+  the arrow).
+- **Grid north only.** Neither style shows true or magnetic north, or the
+  grid convergence between them; a plan that must would need the
+  convergence at the view's centre (katana_geodesy has the projection) and
+  a second arrow.
 - **A frame's own cells.** The converter cannot know a title block's cells
   (the scale cell, the sheet number's) from its file; the NSW frame takes
   the default's, the same layout. A frame of another layout needs its cells
@@ -2610,3 +2934,21 @@ The tests are `crates/katana_cad/tests/plotting/viewport_edits.rs` and
   drawing or `area=`, and do not yet take the shared
   `[SELECTION|VIEW|LAYERS ...] [WHERE ...]` grammar (`docs/cad.md`, "Scope and filter"). A tile
   is kept for anything drawn, not only what a filter matches.
+- **Series.** A series is a name on each sheet, not an object of its own:
+  there is no verb that renames one (each sheet is set), and nothing keeps a
+  series' sheets together when one is moved. The overview's notes are laid
+  out by an estimate of their words' width (the headless generator has no
+  fonts), so a note may be taller than it needs; the painter only shrinks a
+  note that does not fit, it does not grow one that has room. Along tiles
+  are cut along one alignment; a corridor of several (a main road and its
+  side streets, as the reference set's sheets 9 to 11 and 23 to 33 are)
+  takes a `GENERATE along` per alignment, and tiles where two meet are not
+  merged. The extent of the investigation is the drawing's own outline on its
+  layer; an overview draws it because the key plan draws the drawing, not
+  because it knows it.
+- **The sheet notes' home.** The minimal `CustomisationSheetNote` in
+  `crates/katana_cad/src/customisation_state.rs` and
+  `Document::set_sheet_notes` are what the sheets read; the customisation
+  format's own sheet notes (its JSON, its install, the NSW built-in's
+  notes) come with the change that adds them, which takes the minimal one's
+  place.

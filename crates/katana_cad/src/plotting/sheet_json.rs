@@ -35,6 +35,7 @@ use katana_entity::EnumName;
 use katana_geometry::{Box2, Point2};
 
 use crate::plot::{PaperSize, plot_colour_mode_from};
+use crate::plotting::north_arrow::north_style_from;
 use crate::plotting::page_setup::PageSetup;
 use crate::plotting::plan_grid::grid_style_from;
 use crate::plotting::sheet_set::{
@@ -364,6 +365,11 @@ fn viewport_json(viewport: &Viewport) -> Json {
         viewport.north_arrow,
         d.north_arrow,
     );
+    // Left out when the view follows its frame, so a set without a chosen
+    // style is written byte for byte as before.
+    if let Some(style) = viewport.north_style {
+        json["north_style"] = Json::from(style.name());
+    }
     put_flag(&mut json, "scale_bar", viewport.scale_bar, d.scale_bar);
     put_flag(&mut json, "locked", viewport.locked, d.locked);
     put_text(&mut json, "text", &viewport.text, &d.text);
@@ -387,6 +393,8 @@ fn viewport_json(viewport: &Viewport) -> Json {
         viewport.grid_interval,
         d.grid_interval,
     );
+    put_text(&mut json, "series", &viewport.series, &d.series);
+    put_text(&mut json, "emphasis", &viewport.emphasis, &d.emphasis);
     json
 }
 
@@ -431,6 +439,13 @@ fn viewport_from(json: &Json) -> Read<Viewport> {
     }
     viewport.title = json.value("title", d.title.clone())?;
     viewport.north_arrow = json.value("north_arrow", d.north_arrow)?;
+    if json.contains("north_style") {
+        let style = json.at("north_style")?.get::<String>()?;
+        let Some(parsed) = north_style_from(&style) else {
+            return Err(ReadFault::Bad(format!("unknown north style \"{style}\"")));
+        };
+        viewport.north_style = Some(parsed);
+    }
     viewport.scale_bar = json.value("scale_bar", d.scale_bar)?;
     viewport.locked = json.value("locked", d.locked)?;
     viewport.text = json.value("text", d.text.clone())?;
@@ -460,6 +475,8 @@ fn viewport_from(json: &Json) -> Read<Viewport> {
         viewport.grid_style = style;
     }
     viewport.grid_interval = json.value("grid_interval", d.grid_interval)?;
+    viewport.series = json.value("series", d.series.clone())?;
+    viewport.emphasis = json.value("emphasis", d.emphasis.clone())?;
     Ok(viewport)
 }
 
@@ -488,6 +505,10 @@ fn sheet_json(sheet: &Sheet) -> Json {
         "viewports",
         Json::array_of(sheet.viewports.iter().map(viewport_json)),
     );
+    // Left out when empty, as every member at its default is: a set with no
+    // series is written as it was before the member existed, and an older
+    // reader skips it.
+    put_text(&mut json, "series", &sheet.series, &d.series);
     json
 }
 
@@ -512,6 +533,7 @@ fn sheet_from(json: &Json) -> Read<Sheet> {
     for viewport in member_or(json, "viewports", &none)?.iter() {
         sheet.viewports.push(viewport_from(viewport)?);
     }
+    sheet.series = json.value("series", d.series.clone())?;
     Ok(sheet)
 }
 

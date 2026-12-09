@@ -396,6 +396,39 @@ pub fn sheet_scale_at_least(needed: f64) -> Result<f64> {
     Ok(needed)
 }
 
+/// The smallest READABLE round denominator at least `needed`, for a map a
+/// person reads the scale of rather than measures from - an overview's key
+/// plan: the sheet ladder's own step up to 1 : 100 (SHEET_SCALES), then
+/// whole hundreds to 1 : 1000, steps of 250 to 1 : 5000, of 500 to
+/// 1 : 20 000, and whole thousands beyond. 6437 is 1 : 6500 and 1180 is
+/// 1 : 1250, where the ladder's 1 : 10 000 and 1 : 2000 would draw the same
+/// sheets at 0.65 and 0.625 of the size. InvalidArgument for a
+/// denominator that is not positive and finite.
+pub fn round_scale_at_least(needed: f64) -> Result<f64> {
+    if !(needed > 0.0) || !needed.is_finite() {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "the scale denominator must be positive",
+            format_exact_real(needed),
+        ));
+    }
+    if needed <= 100.0 {
+        return sheet_scale_at_least(needed);
+    }
+    let step = if needed <= 1000.0 {
+        100.0
+    } else if needed <= 5000.0 {
+        250.0
+    } else if needed <= 20000.0 {
+        500.0
+    } else {
+        1000.0
+    };
+    // A needed scale a rounding past a step (6500.000000001 from arithmetic
+    // that should give 6500) is that step, not the next.
+    Ok((needed / step - 1e-9).ceil() * step)
+}
+
 pub const fn millimetres_to_pixels(millimetres: f64, dpi: f64) -> f64 {
     millimetres * dpi / 25.4 // 25.4 mm to the inch, by definition
 }

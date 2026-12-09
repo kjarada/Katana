@@ -37,6 +37,7 @@ use katana_geometry::{Box2, Point2};
 use katana_math::cpp;
 
 use crate::plot::{PaperSize, paper_dimensions};
+use crate::plotting::north_arrow::{NorthStyle, north_style_from};
 
 /// The id a Sheet names the built-in frame by. An empty id means no frame.
 pub const BUILT_IN_FRAME_ID: &str = "a3_landscape";
@@ -297,6 +298,10 @@ pub struct Frame {
     /// three; a frame that draws its own branding has none, and then nothing
     /// is drawn over it.
     pub user_slots: Vec<String>,
+    /// How the north arrows of the plans on a sheet in this frame are drawn
+    /// when a view does not choose (north_arrow.rs): the description's
+    /// "north_style", plain when it has none.
+    pub north_style: NorthStyle,
 }
 
 impl Default for Frame {
@@ -316,6 +321,7 @@ impl Default for Frame {
             symbols: Vec::new(),
             cells: Vec::new(),
             user_slots: Vec::new(),
+            north_style: NorthStyle::Plain,
         }
     }
 }
@@ -766,6 +772,18 @@ fn parse(root: &Json, id: &str) -> Parsed<Frame> {
             .map(|slot| String::from(*slot))
             .collect();
     }
+    // Absent: plain, the arrow every frame had before the member existed.
+    if root.contains("north_style") {
+        let style = root.at("north_style")?.get::<String>()?;
+        let Some(parsed) = north_style_from(&style) else {
+            return Err(Fault::Refused(make_error(
+                ErrorCode::ParseFailure,
+                "a frame's north style is plain or mga",
+                style,
+            )));
+        };
+        frame.north_style = parsed;
+    }
     let sheet = root.at("sheet")?;
     frame.width_mm = sheet.at("width_mm")?.get::<f64>()?;
     frame.height_mm = sheet.at("height_mm")?.get::<f64>()?;
@@ -915,6 +933,19 @@ pub struct SheetFrame {
     pub fallback: String,
 }
 
+/// Whether a sheet naming `frame_id` is drawn with that frame rather than the
+/// default standing in for it: the default always is; any other frame when
+/// Katana has it compiled in and the customisation in use offers it (`offered`
+/// None: the offer is not known, and any frame compiled in is). The one rule
+/// resolve_sheet_frame and north_arrow's sheet_north_style both follow, so a
+/// sheet's north arrow is the style of the frame it is drawn in.
+pub fn frame_drawn_as_itself(frame_id: &str, offered: Option<&[CustomisationPlotFrame]>) -> bool {
+    let compiled = compiled_in_frame(frame_id).is_some();
+    let on_offer = frame_id == BUILT_IN_FRAME_ID
+        || offered.is_none_or(|frames| frames.iter().any(|frame| frame.name == frame_id));
+    compiled && on_offer
+}
+
 /// The frame a sheet naming `frame_id` plots with on `paper`, given the frames
 /// the session's customisation offers - None when that is not known, and then
 /// any frame compiled in is drawn. The default frame is always drawn as
@@ -930,16 +961,13 @@ pub fn resolve_sheet_frame(
     paper: PaperSize,
     landscape: bool,
 ) -> Result<SheetFrame> {
-    let compiled = compiled_in_frame(frame_id).is_some();
-    let on_offer = frame_id == BUILT_IN_FRAME_ID
-        || offered.is_none_or(|frames| frames.iter().any(|frame| frame.name == frame_id));
-    if compiled && on_offer {
+    if frame_drawn_as_itself(frame_id, offered) {
         return Ok(SheetFrame {
             frame: frame_for(frame_id, paper, landscape)?,
             fallback: String::new(),
         });
     }
-    let fallback = if compiled {
+    let fallback = if compiled_in_frame(frame_id).is_some() {
         format!(
             "the frame {frame_id} is not one the customisation in use offers: the sheet plots with \
              the default frame {BUILT_IN_FRAME_ID}"

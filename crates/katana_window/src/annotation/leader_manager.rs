@@ -3191,8 +3191,10 @@ impl LeaderManagerDialog {
                     .on_hover_text(
                         "A template reads the entity: {prop.size} {prop.material} joins two \
                          attributes; {=prop.invert - prop.depth:.3f} works one out (+ - * / ( ) \
-                         abs sqrt min max; & joins as text; 'quoted' text). Double-click a value \
-                         to put it in - inside an open {= it goes in as its name.",
+                         abs sqrt min max; = <> < > <= >= compare; if(test, then, else) picks; \
+                         first(a, b) takes the first that is there; before after replace fixed \
+                         upper lower for text; & joins as text; 'quoted' text). Double-click a \
+                         value to put it in - inside an open {= it goes in as its name.",
                     )
                     .changed();
                 });

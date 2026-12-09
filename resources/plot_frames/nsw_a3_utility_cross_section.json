@@ -92,6 +92,7 @@
   "justify": "\"vertical-horizontal\", e.g. bottom-left or middle-centre"
  },
  "user_slots": [],
+ "north_style": "mga",
  "cells": [
   {
    "id": "drawing_area",

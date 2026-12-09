@@ -9,7 +9,7 @@
 //! VIEW ADD | SET | REMOVE | LIST | FIT | BESTROTATE
 //! TILE n preset
 //! ARRANGE n | ALIGN | DISTRIBUTE | MATCHSCALE
-//! GENERATE fit | grid | strips | profile | sections | frames | register
+//! GENERATE fit | grid | strips | along | profile | sections | frames | register | overview
 //! TITLEBLOCK [LIST] | field value | REVISION ADD | REVISION REMOVE | LOGO path
 //! ```
 //!
@@ -59,12 +59,16 @@ use crate::plotting::arrange_commands::{
 };
 use crate::plotting::frame::{BUILT_IN_FRAME_ID, frames_not_compiled_in, frames_offered};
 use crate::plotting::generators::{
-    CrossSectionRequest, GridRequest, LayoutRequest, SheetTemplate, StripRequest, blank_sheet,
-    cross_section_sheets, grid_sheets, prepare_for_append, sheets_from_plot_frames, smart_layout,
-    strip_sheets,
+    AlongRequest, CrossSectionRequest, GridRequest, LayoutRequest, OverviewNote, OverviewRequest,
+    SheetTemplate, StripRequest, along_sheets, blank_sheet, cross_section_sheets, grid_sheets,
+    overview_sheet, prepare_for_append, sheets_from_plot_frames, smart_layout, strip_sheets,
 };
+use crate::plotting::key_plan::{key_plan_outlines_in, model_placer, place_plan_on_sheet};
 use crate::plotting::layout::{
     TILING_GUTTER_MM, TilingPreset, preset_id, preset_name, tile_viewports, tiling_area,
+};
+use crate::plotting::north_arrow::{
+    NORTH_STYLE_CHOICES, NorthStyle, effective_north_style, north_style_from, north_words,
 };
 use crate::plotting::page_setup::{
     MAXIMUM_LINE_WEIGHT_SCALE, MAXIMUM_PLOT_DPI, MINIMUM_LINE_WEIGHT_SCALE, MINIMUM_PLOT_DPI,
@@ -82,8 +86,9 @@ use crate::plotting::sheet_commands::{
 };
 use crate::plotting::sheet_json::{sheet_set_from_json, sheet_set_to_json};
 use crate::plotting::sheet_set::{
-    GridStyle, LegendScope, Revision, Sheet, SheetSet, Viewport, ViewportKind, digits_prefix,
-    legend_scope_from, next_viewport_id, resolve_fields, sheet_index, viewport_kind_from,
+    GridStyle, LegendScope, NOTE_EMPHASES, Revision, Sheet, SheetSet, Viewport, ViewportKind,
+    digits_prefix, legend_scope_from, next_viewport_id, note_emphasis_from, resolve_fields,
+    sheet_index, viewport_kind_from,
 };
 use crate::plotting::tables::add_register_sheet;
 use crate::section::SectionSurfaceInput;
@@ -772,10 +777,11 @@ fn viewport_summary(viewport: &Viewport) -> String {
     line
 }
 
-// The sheet's own line, without its views.
+// The sheet's own line, without its views. A sheet of a series says which
+// after the rest, so the line of one of none is as it always was.
 fn sheet_line(set: &SheetSet, index: usize) -> String {
     let sheet = &set.sheets[index];
-    format!(
+    let mut line = format!(
         "sheet {} id={} name={} paper={} orientation={} frame={} legendblock={} views={}",
         index + 1,
         sheet.id,
@@ -793,7 +799,12 @@ fn sheet_line(set: &SheetSet, index: usize) -> String {
         },
         on_off_text(sheet.frame_legend),
         sheet.viewports.len()
-    )
+    );
+    if !sheet.series.is_empty() {
+        line.push_str(" series=");
+        line.push_str(&reply_quoted(&sheet.series));
+    }
+    line
 }
 
 fn readable(document: &Document) -> Result<Arc<SheetSet>> {
@@ -1220,11 +1231,13 @@ fn set_sheet_option(sheet: &mut Sheet, option: &KeyValue, frames: &FrameWords) -
             }
             sheet.name = unescaped(&option.value);
         }
+        // Any words; empty takes the sheet out of every series.
+        "series" => sheet.series = unescaped(&option.value),
         _ => {
             return Err(unknown_option(
                 option,
                 "a sheet",
-                "paper=, orientation=, frame=, legendblock= and name=",
+                "paper=, orientation=, frame=, legendblock=, name= and series=",
             ));
         }
     }
@@ -1579,7 +1592,7 @@ fn sheet_verb(
             if args.len() < 3 {
                 return Err(usage(
                     "SHEET SET n [paper=A0..A4] [orientation=landscape|portrait] \
-                     [frame=on|off|name] [legendblock=on|off] [name=text]",
+                     [frame=on|off|name] [legendblock=on|off] [name=text] [series=name]",
                 ));
             }
             let frames = frame_words(document);
@@ -1704,12 +1717,50 @@ fn view_add(document: &mut Document, args: &[String]) -> Result<String> {
         },
         "ADD_VIEWPORT",
     )?;
-    Ok(format!(
+    let mut reply = format!(
         "added view {} to sheet {}\n{}",
         viewport.id,
         index + 1,
         describe_viewport(&viewport)
-    ))
+    );
+    if has_option(&options, "northstyle") {
+        reply.push('\n');
+        reply.push_str(&north_record(document, &set.sheets[index], &viewport));
+    }
+    Ok(reply)
+}
+
+/// The record VIEW ADD and VIEW SET add when northstyle= was given: the style
+/// the view's north arrow is drawn in, whether the view chose it or its
+/// sheet's frame gives it, and for the MGA style the words under the arrow,
+/// read from the project's coordinate system as the painter reads them
+/// (north_words): `north view=vp1 style=mga from=view label="MGA Zone 56"
+/// datum="GDA 2020"`, `datum=none` for a grid that is not an MGA zone.
+fn north_record(document: &Document, sheet: &Sheet, viewport: &Viewport) -> String {
+    let offered = &document.customisation_state().plot_frames;
+    let style = effective_north_style(viewport, sheet, Some(offered.as_slice()));
+    let mut line = format!(
+        "north view={} style={} from={}",
+        viewport.id,
+        style.name(),
+        if viewport.north_style.is_some() {
+            "view"
+        } else {
+            "frame"
+        }
+    );
+    if style == NorthStyle::Mga {
+        let words = north_words(&document.metadata().coordinate_system);
+        line.push_str(" label=");
+        line.push_str(&reply_quoted(&words.label));
+        line.push_str(" datum=");
+        line.push_str(
+            &words
+                .datum
+                .map_or_else(|| String::from("none"), |datum| reply_quoted(datum.text())),
+        );
+    }
+    line
 }
 
 fn view_set(document: &mut Document, args: &[String]) -> Result<String> {
@@ -1754,9 +1805,14 @@ fn view_set(document: &mut Document, args: &[String]) -> Result<String> {
         },
         "EDIT_VIEWPORT",
     )?;
-    Ok(describe_viewport(
-        &document.sheet_set().sheets[sheet_at].viewports[view_at],
-    ))
+    let after = document.sheet_set();
+    let sheet = &after.sheets[sheet_at];
+    let mut reply = describe_viewport(&sheet.viewports[view_at]);
+    if has_option(&options, "northstyle") {
+        reply.push('\n');
+        reply.push_str(&north_record(document, sheet, &sheet.viewports[view_at]));
+    }
+    Ok(reply)
 }
 
 // VIEW FIT id and VIEW BESTROTATE id: a plan's rectangle fitted to what it
@@ -2134,24 +2190,40 @@ struct GenerateOptions {
     rotate: Option<bool>,
     // on: tiles with nothing drawn in them are kept.
     empty: Option<bool>,
+    // The series the sheets are of; empty: none.
+    series: String,
+    // Layers the generated views hide, sublayers with them.
+    hidden: Vec<String>,
+    // overview: the customisation's sheet notes by name, as typed; not
+    // given: the default names the customisation offers.
+    notes: Option<String>,
     replace: bool,
 }
 
-// The options each kind of GENERATE takes, beyond replace=.
+// The options each kind of GENERATE takes, beyond replace=. Every kind but
+// the register, a cover for the whole set, takes series= and hidden=.
 fn generate_keys(kind: &str) -> &'static str {
     match kind {
         "fit" => {
             "paper orientation frame area alignment scale model3d legend interval halfwidth \
-             rotate empty"
+             rotate empty series hidden"
         }
-        "grid" => "paper orientation frame area scale overlap keyplan empty",
-        "strips" => "paper orientation frame alignment scale overlap from to keyplan",
-        "profile" => "paper orientation frame alignment scale interval halfwidth model3d legend",
+        "grid" => "paper orientation frame area scale overlap keyplan empty series hidden",
+        "strips" => {
+            "paper orientation frame alignment scale overlap from to keyplan series hidden"
+        }
+        "along" => "paper orientation frame alignment scale overlap from to series hidden",
+        "profile" => {
+            "paper orientation frame alignment scale interval halfwidth model3d legend series \
+             hidden"
+        }
         "sections" => {
-            "paper orientation frame alignment scale interval stations halfwidth rows columns ve"
+            "paper orientation frame alignment scale interval stations halfwidth rows columns ve \
+             series hidden"
         }
-        "frames" => "frame",
+        "frames" => "frame series hidden",
         "register" => "paper orientation frame",
+        "overview" => "paper orientation frame series notes scale hidden",
         _ => "",
     }
 }
@@ -2225,6 +2297,15 @@ fn generate_options(kind: &str, args: &[String], frames: &FrameWords) -> Result<
             "legend" => o.legend = Some(on_off(value, key)?),
             "rotate" => o.rotate = Some(on_off(value, key)?),
             "empty" => o.empty = Some(on_off(value, key)?),
+            "series" => o.series = unescaped(value),
+            "hidden" => {
+                o.hidden = value
+                    .split(',')
+                    .filter(|layer| !layer.is_empty())
+                    .map(String::from)
+                    .collect();
+            }
+            "notes" => o.notes = Some(String::from(value)),
             _ => {}
         }
     }
@@ -2414,6 +2495,28 @@ fn generate_sheets(
         request.drawn = tile_test();
         return say_how_to_keep_empty_tiles(grid_sheets(&request, Some(skipped)));
     }
+    if kind == "along" {
+        // North-up tiles are cut at a fixed scale, as grid's are: an automatic
+        // one would fit the whole alignment on one sheet, which fit= does.
+        if matches!(o.scale, Some(None)) {
+            return Err(Error::new(
+                ErrorCode::InvalidArgument,
+                "GENERATE ALONG needs a scale: tiles are cut at a fixed one (500 when none is \
+                 given)",
+            ));
+        }
+        let name = alignment_for(model, &o.alignment)?;
+        let solved = solved_alignment(model, &name)?;
+        let defaults = AlongRequest::default();
+        let request = AlongRequest {
+            paper: o.paper.clone(),
+            scale: o.scale.flatten().unwrap_or(defaults.scale),
+            overlap_m: o.overlap.unwrap_or(defaults.overlap_m),
+            from_chainage: o.from,
+            to_chainage: o.to,
+        };
+        return along_sheets(&solved, &name, &request);
+    }
     if kind == "strips" || kind == "profile" {
         let name = alignment_for(model, &o.alignment)?;
         let fixed = o.scale.flatten();
@@ -2506,6 +2609,187 @@ fn generate_sheets(
     Ok(sheets)
 }
 
+// Puts generated sheets in `series` and has their views that draw the
+// drawing - plans, key plans, sections - hide `hidden`, sublayers with them
+// (LayerOverrides hides a path and all beneath it): a utilities series' plans
+// with the drainage layers hidden, a drainage series' with the rest. A
+// generated key plan of a series outlines that series only.
+fn in_series(sheets: &mut [Sheet], series: &str, hidden: &[String]) {
+    for sheet in sheets.iter_mut() {
+        if !series.is_empty() {
+            sheet.series = String::from(series);
+        }
+        for viewport in &mut sheet.viewports {
+            let draws = matches!(
+                viewport.kind,
+                ViewportKind::Plan
+                    | ViewportKind::KeyPlan
+                    | ViewportKind::LongSection
+                    | ViewportKind::CrossSections
+            );
+            if !draws {
+                continue;
+            }
+            for layer in hidden {
+                viewport.hidden_layers.hide(layer);
+            }
+            if viewport.kind == ViewportKind::KeyPlan && !series.is_empty() {
+                viewport.series = String::from(series);
+            }
+        }
+    }
+}
+
+/// The sheet notes an overview stacks when notes= is not given, top to
+/// bottom, by the names the NSW customisation gives them: the classification
+/// of the information, the two warnings, the two legend boxes and the plan's
+/// numbered notes. Those the customisation in use offers are taken, and an
+/// overview with none of them is all key plan.
+pub const DEFAULT_OVERVIEW_NOTES: [&str; 6] = [
+    "sui-classification",
+    "plan-warnings",
+    "pothole-warning",
+    "extent-investigation",
+    "extent-potholing",
+    "plan-notes",
+];
+
+// The notes `typed` names (notes=a,b; "none" or "" for none), each the
+// customisation's sheet note of that name in any letter case, refused
+// (NotFound) naming one it does not offer; not given, those of
+// DEFAULT_OVERVIEW_NOTES it offers.
+fn overview_notes(document: &Document, typed: Option<&str>) -> Result<Vec<OverviewNote>> {
+    let offered = &document.customisation_state().sheet_notes;
+    let find = |name: &str| {
+        offered
+            .iter()
+            .find(|note| folded(&note.name) == folded(name))
+    };
+    let mut chosen = Vec::new();
+    match typed {
+        None => {
+            for name in DEFAULT_OVERVIEW_NOTES {
+                if let Some(note) = find(name) {
+                    chosen.push(note);
+                }
+            }
+        }
+        Some(text) if text.trim().is_empty() || folded(text) == "none" => {}
+        Some(text) => {
+            for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+                let Some(note) = find(name) else {
+                    let names: Vec<&str> = offered.iter().map(|note| note.name.as_str()).collect();
+                    return Err(make_error(
+                        ErrorCode::NotFound,
+                        if names.is_empty() {
+                            String::from("the customisation offers no sheet notes")
+                        } else {
+                            format!(
+                                "the customisation offers no sheet note of that name: it offers \
+                                 {}",
+                                names.join(", ")
+                            )
+                        },
+                        name,
+                    ));
+                };
+                chosen.push(note);
+            }
+        }
+    }
+    Ok(chosen
+        .into_iter()
+        .map(|note| OverviewNote {
+            title: note.title.clone(),
+            text: note.text.clone(),
+            // Stored by its own name when it is one the painter knows; kept as
+            // written when it is not (a later format's), and set plain.
+            emphasis: note_emphasis_from(&note.emphasis).unwrap_or_else(|| note.emphasis.clone()),
+        })
+        .collect())
+}
+
+// GENERATE overview: the series' overview (overview_sheet) put before the
+// first sheet of the series, as one step; the reply says where, what it
+// outlines and the scale its key plan comes to without a window.
+fn generate_overview(document: &mut Document, o: &GenerateOptions) -> Result<String> {
+    if o.series.is_empty() {
+        return Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "GENERATE overview needs series=: the series whose sheets it shows",
+        ));
+    }
+    let set = document.sheet_set();
+    let Some(first) = set.sheets.iter().position(|sheet| sheet.series == o.series) else {
+        let mut known: Vec<&str> = Vec::new();
+        for sheet in &set.sheets {
+            if !sheet.series.is_empty() && !known.contains(&sheet.series.as_str()) {
+                known.push(sheet.series.as_str());
+            }
+        }
+        return Err(make_error(
+            ErrorCode::NotFound,
+            if known.is_empty() {
+                String::from(
+                    "no sheet is of that series, and none of any: GENERATE ... series= or SHEET \
+                     SET n series= puts sheets in one",
+                )
+            } else {
+                format!(
+                    "no sheet is of that series: the set's series are {}",
+                    known.join(", ")
+                )
+            },
+            o.series.as_str(),
+        ));
+    };
+    let notes = overview_notes(document, o.notes.as_deref())?;
+    let note_count = notes.len();
+    let request = OverviewRequest {
+        series: o.series.clone(),
+        notes,
+        scale: o.scale.flatten(),
+        paper: o.paper.clone(),
+    };
+    let mut overview = vec![overview_sheet(&request)?];
+    in_series(&mut overview, &o.series, &o.hidden);
+    edit_sheet_set(
+        document,
+        |set| {
+            prepare_for_append(set, &mut overview);
+            set.sheets.insert(first, overview.remove(0));
+            Ok(())
+        },
+        "GENERATE_SHEETS",
+    )?;
+    let set = document.sheet_set();
+    let sheet = &set.sheets[first];
+    let mut reply = format!(
+        "generated 1 sheet: {} (the overview of series {})",
+        first + 1,
+        reply_quoted(&o.series)
+    );
+    if let Some(key) = sheet
+        .viewports
+        .iter()
+        .find(|viewport| viewport.kind == ViewportKind::KeyPlan)
+    {
+        let model = document.model();
+        let placer = model_placer(model);
+        let outlines = key_plan_outlines_in(&set, first, &key.series, Some(&placer));
+        let at = place_plan_on_sheet(model, &set, first, key);
+        reply.push_str(&format!(
+            "\noverview series={} notes={note_count} outlines={} scale={}",
+            reply_quoted(&o.series),
+            outlines.len(),
+            decimal(at.scale)
+        ));
+    }
+    reply.push('\n');
+    reply.push_str(&describe_sheet(&set, first));
+    Ok(reply)
+}
+
 fn generate_verb(
     document: &mut Document,
     args: &[String],
@@ -2513,14 +2797,15 @@ fn generate_verb(
 ) -> Result<String> {
     let Some(first) = args.first() else {
         return Err(usage(
-            "GENERATE fit|grid|strips|profile|sections|frames [option=value ...]   (HELP \
-             SHEETS lists the options)",
+            "GENERATE fit|grid|strips|along|profile|sections|frames|register|overview \
+             [option=value ...]   (HELP SHEETS lists the options)",
         ));
     };
     let mut kind = folded(first);
     match kind.as_str() {
         "tiles" => kind = String::from("grid"),
         "strip" => kind = String::from("strips"),
+        "alongalignment" | "northup" => kind = String::from("along"),
         "section" | "crosssections" => kind = String::from("sections"),
         "planprofile" => kind = String::from("profile"),
         "plotframes" => kind = String::from("frames"),
@@ -2530,11 +2815,22 @@ fn generate_verb(
     if generate_keys(&kind).is_empty() {
         return Err(make_error(
             ErrorCode::InvalidArgument,
-            "GENERATE makes fit, grid, strips, profile, sections, frames or register",
+            "GENERATE makes fit, grid, strips, along, profile, sections, frames, register or \
+             overview",
             first.as_str(),
         ));
     }
     let options = generate_options(&kind, args, &frame_words(document))?;
+    if kind == "overview" {
+        if options.replace {
+            return Err(make_error(
+                ErrorCode::InvalidArgument,
+                "GENERATE overview puts a sheet before its series; it replaces no sheets",
+                "replace=on",
+            ));
+        }
+        return generate_overview(document, &options);
+    }
     if kind == "register" {
         // A cover sheet, first in the set: the drawing register and the
         // revision table (tables.rs). It adds to the set; replacing every
@@ -2564,6 +2860,7 @@ fn generate_verb(
             first.as_str(),
         ));
     }
+    in_series(&mut sheets, &options.series, &options.hidden);
     let count = sheets.len();
     let first_new = if options.replace {
         0
@@ -2836,9 +3133,10 @@ SHEETS PAGESETUP [style=colour|grey|mono] [lineweight=f] [dpi=n] [pattern=text]
                                 frame= puts that frame on every sheet that has one
 SHEETS FRAMES                   the frames on offer: the default, then the customisation's
 SHEET NEW [name] [paper=A3] [portrait|landscape] [frame=on|off|name] [legendblock=on|off] [at=n]
+          [series=name]
 SHEET REMOVE n | MOVE n to | COPY n | RENAME n name
 SHEET SET n [paper=A0..A4] [orientation=landscape|portrait] [frame=on|off|name]
-          [legendblock=on|off] [name=text]
+          [legendblock=on|off] [name=text] [series=name]   series="" takes it out of its series
 SHEET FIELD n field [value]     the sheet's own value for a field its frame prints, such as
                                 sheet_number or scale; "" clears it, no value prints it
 SHEET SUGGESTPAPER n [scale=n|auto] [apply=on]   the smallest paper for the sheet's main plan
@@ -2852,8 +3150,12 @@ VIEW BESTROTATE id              a plan turned to show most, and scaled to fit
            centre=x,y|auto  rotation=deg  alignment=name  from=ch  to=ch  stations=a,b,c
            interval=m  halfwidth=m  ve=n  tilt=deg  north=on|off  scalebar=on|off
            grid=none|ticks|crosses|lines  gridinterval=m|auto (plans and key plans)
+           northstyle=plain|mga|frame (plans and key plans: mga writes the project's MGA zone
+           and a GDA mark under the arrow, "Grid North" off MGA; frame follows the sheet's frame)
            legend=this_sheet|whole_set|whole_drawing (legends)  revisions=n|all (revision
-           tables)  locked=on|off  title=text  text=text  hide=layer  show=layer
+           tables)  series=name (key plans: only that series' sheets, "Sheet N", a round scale)
+           emphasis=plain|bold|warning|shaded|boxed-magenta|boxed-green (notes)
+           locked=on|off  title=text  text=text  hide=layer  show=layer
            hidden=layer,layer  file=path (an image view's picture, copied into the project)
 TILE n preset                   full cols2 rows2 quad sectionR sectionB sectionBR sectionMap3d,
                                 or the menu's name (Main and panel right)
@@ -2869,13 +3171,19 @@ GENERATE kind [option=value ...] [replace=on]   adds the sheets, or replaces eve
             nothing drawn in it is left out, and empty=on keeps it
   strips    plans along alignment=: scale=auto|n; at a fixed scale overlap=m from=ch to=ch
             keyplan=on|off
+  along     north-up plan tiles following alignment=: scale=500 overlap=10 from=ch to=ch;
+            each tile overlaps the next by overlap= metres of the alignment
   profile   plan and profile along alignment=: scale=auto|n interval=m halfwidth=m
   sections  cross sections of alignment=: interval=20|stations=a,b,c halfwidth=20 rows=4
             columns=2 scale=auto|n ve=auto|n
   frames    a sheet per imported plot frame: frame=on|off
   register  a cover sheet put first: the drawing register and the revision table
-  and, but for frames, paper=A0..A4 portrait|landscape frame=on|off; alignment= may be left
-  out when the drawing has one alignment
+  overview  the overview of series=, put before its first sheet: the customisation's sheet
+            notes down the left (notes=name,name|none) and a key plan of the series' sheets,
+            scale=auto (a round scale) or n
+  and, but for frames, paper=A0..A4 portrait|landscape frame=on|off; but for the register,
+  series=name (the sheets' series) and hidden=layer,layer (hidden in their plans, sublayers
+  too); alignment= may be left out when the drawing has one alignment
 TITLEBLOCK [LIST]               the shared title-block values, the logo and the revisions
 TITLEBLOCK field [value]        organisation project1..project4 client setnumber numbering
                                 coordsys datum model notes, and <role>name <role>date for the
@@ -3258,6 +3566,30 @@ pub fn set_viewport_option(
                 edited.north_arrow = on;
             }
         }
+        "northstyle" => {
+            only_for(
+                viewport,
+                &option,
+                is_plan_like(viewport.kind),
+                "plan and key_plan",
+            )?;
+            // "frame" puts the view back to its sheet's frame's style.
+            let word = folded(value);
+            edited.north_style = if word == "frame" {
+                None
+            } else {
+                match north_style_from(&word) {
+                    Some(style) => Some(style),
+                    None => {
+                        return Err(make_error(
+                            ErrorCode::InvalidArgument,
+                            format!("northstyle= is {NORTH_STYLE_CHOICES}"),
+                            option.word,
+                        ));
+                    }
+                }
+            };
+        }
         "locked" | "lock" => edited.locked = on_off(value, name)?,
         "title" => edited.title = unescaped(value),
         "text" => {
@@ -3363,6 +3695,31 @@ pub fn set_viewport_option(
                 counting(value, "revisions=")?
             };
         }
+        "series" => {
+            only_for(
+                viewport,
+                &option,
+                viewport.kind == ViewportKind::KeyPlan,
+                "key_plan",
+            )?;
+            edited.series = unescaped(value);
+        }
+        "emphasis" => {
+            only_for(
+                viewport,
+                &option,
+                viewport.kind == ViewportKind::Notes,
+                "notes",
+            )?;
+            let Some(stored) = note_emphasis_from(value) else {
+                return Err(make_error(
+                    ErrorCode::InvalidArgument,
+                    format!("emphasis= is {NOTE_EMPHASES}"),
+                    option.word,
+                ));
+            };
+            edited.emphasis = stored;
+        }
         "kind" => {
             return Err(make_error(
                 ErrorCode::InvalidArgument,
@@ -3374,8 +3731,9 @@ pub fn set_viewport_option(
             return Err(make_error(
                 ErrorCode::InvalidArgument,
                 "no view option of that name; it is rect, scale, centre, rotation, alignment, \
-                 from, to, stations, interval, halfwidth, ve, tilt, north, scalebar, grid, \
-                 gridinterval, legend, revisions, locked, title, text, hide, show, hidden or file",
+                 from, to, stations, interval, halfwidth, ve, tilt, north, northstyle, scalebar, \
+                 grid, gridinterval, legend, revisions, series, emphasis, locked, title, text, \
+                 hide, show, hidden or file",
                 option.word,
             ));
         }
@@ -3670,9 +4028,23 @@ pub fn describe_viewport(viewport: &Viewport) -> String {
                 String::from("auto")
             }
         ));
+        // Only a style the view chose; one that follows its frame is said by
+        // the north record VIEW SET adds (north_record).
+        if let Some(style) = viewport.north_style {
+            line.push_str(" northstyle=");
+            line.push_str(style.name());
+        }
     }
     if kind == ViewportKind::Legend {
         line.push_str(&format!(" legend={}", viewport.legend_scope.name()));
+    }
+    if kind == ViewportKind::KeyPlan && !viewport.series.is_empty() {
+        line.push_str(" series=");
+        line.push_str(&reply_quoted(&viewport.series));
+    }
+    if kind == ViewportKind::Notes && !viewport.emphasis.is_empty() {
+        line.push_str(" emphasis=");
+        line.push_str(&reply_quoted(&viewport.emphasis));
     }
     if kind == ViewportKind::Revisions {
         line.push_str(" revisions=");

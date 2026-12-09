@@ -13,6 +13,9 @@
 //! parcel                 tests/cad/test_parcel.cpp
 //! ```
 //!
+//! Written for the Rust, with no C++ twin: `builtin_sheets`, the label styles and sheet notes the
+//! NSW customisation offers (docs/customisation.md, "Label styles and sheet notes").
+//!
 //! Each gtest suite is a module inside its file's module, named as tools/check_rust_parity.py
 //! expects. The cases that set KATANA_BUILTIN_CUSTOMISATION, or change the working folder, are in
 //! the target tests/customisation_env instead, which holds one lock around each: the environment
@@ -29,6 +32,7 @@ mod customisation_support;
 mod builtin_census;
 mod builtin_library;
 mod builtin_renames;
+mod builtin_sheets;
 mod code_edit;
 mod code_table;
 mod colour_lookup;

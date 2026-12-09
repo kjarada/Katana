@@ -7,8 +7,10 @@
 //! road_objects        tests/cad/road/test_road_objects.cpp
 //! road_verbs          tests/cad/road/test_road_verbs.cpp
 //! generate_rotate     tests/cad/plotting/test_generate_rotate.cpp
+//! north_style         (Rust only) a plan's north arrow style, by verb
 //! sheet_agent_verbs   tests/cad/plotting/test_sheet_agent_verbs.cpp
 //! sheet_frame_verbs   (Rust only) the frames a customisation offers, by verb
+//! sheet_series        (Rust only) series, north-up tiles along an alignment, overviews
 //! sheet_verbs         tests/cad/plotting/test_sheet_verbs.cpp
 //! sheets_append       tests/cad/plotting/test_sheets_append.cpp
 //! ```
@@ -35,12 +37,14 @@
 pub mod road_fixtures;
 
 mod generate_rotate;
+mod north_style;
 mod road_object_scope;
 mod road_object_verbs;
 mod road_objects;
 mod road_verbs;
 mod sheet_agent_verbs;
 mod sheet_frame_verbs;
+mod sheet_series;
 mod sheet_verbs;
 mod sheets_append;
 

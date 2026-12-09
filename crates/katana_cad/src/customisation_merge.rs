@@ -42,6 +42,10 @@
 //!   plot frames by name: the session's, then each a load offers that the
 //!               session does not, in the order loaded - in both modes, as a
 //!               frame is neither a definition nor a rule.
+//!   label       by name, in both modes: the session's, each a load offers
+//!   styles,     of a name the session has taking its place where it stood
+//!   sheet notes (a style or a note carries its words, as a definition does),
+//!               then the new ones in the order loaded.
 //!   sources     recorded (customisation_record.rs): each loaded customisation
 //!               is a source, by name, with what it brought and its notice.
 //!               One that LISTS its sources - every customisation a session
@@ -436,6 +440,28 @@ impl<'a> Merger<'a> {
                     .any(|offered| offered.name == frame.name)
                 {
                     self.out.merged.plot_frames.push(frame.clone());
+                }
+            }
+        }
+        // A label style and a note are offered by name too, but unlike a
+        // frame each carries its content: the one loaded of a name takes the
+        // place of the session's, where it stood, as a loaded definition
+        // does - the person loaded it for its words.
+        self.out.merged.label_styles = current.label_styles.clone();
+        self.out.merged.sheet_notes = current.sheet_notes.clone();
+        for load in loaded {
+            for style in &load.label_styles {
+                let styles = &mut self.out.merged.label_styles;
+                match styles.iter_mut().find(|offered| offered.name == style.name) {
+                    Some(offered) => offered.clone_from(style),
+                    None => styles.push(style.clone()),
+                }
+            }
+            for note in &load.sheet_notes {
+                let notes = &mut self.out.merged.sheet_notes;
+                match notes.iter_mut().find(|offered| offered.name == note.name) {
+                    Some(offered) => offered.clone_from(note),
+                    None => notes.push(note.clone()),
                 }
             }
         }

@@ -85,6 +85,7 @@ pub mod plotting {
     pub mod key_plan;
     pub mod layout;
     pub mod legend;
+    pub mod north_arrow;
     pub mod page_setup;
     pub mod plan_grid;
     pub mod preflight;
@@ -107,7 +108,8 @@ pub mod plotting {
         HorizontalJustify, VerticalJustify,
     };
     pub use generators::{
-        CrossSectionRequest, DrawnTest, GridRequest, LayoutRequest, SheetTemplate, StripRequest,
+        AlongRequest, CrossSectionRequest, DrawnTest, GridRequest, LayoutRequest, OverviewNote,
+        OverviewRequest, SheetTemplate, StripRequest,
     };
     pub use key_plan::{KeyPlanOutline, PlanPlacer};
     pub use layout::{SizeMm, SnapResult, TilingPreset};

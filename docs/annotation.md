@@ -205,7 +205,9 @@ The expression has numbers (`2`, `.5`, `1e3`), value names as a plain field
 writes them, `+ - * /` with the usual order, brackets, a leading minus,
 `abs`, `sqrt`, `min` and `max`, text in single quotes, and `&`, which joins
 its sides as text, lowest of all (a number joined is written in its own
-format: `{='D' & prop.count}` is `D3`). Its result then takes the field's
+format: `{='D' & prop.count}` is `D3`) - and, since 2026-12-09, comparisons,
+`if`, `first` and text functions ("Conditions, fallbacks and text" below).
+Its result then takes the field's
 steps. It is one mechanism with the rest of the language: leaders' templates,
 label styles, `LEADER VALUES` and the presets read and check it, and nothing
 else of the language changed. Decisions:
@@ -251,8 +253,109 @@ else of the language changed. Decisions:
   out of values of those quantities, and its steps apply to what comes out -
   a property standing in as a number, and a text step taken too when the
   expression reads a property, since a property may be text. Refusals say
-  where: "a bracket ( is not closed", "no function 'pow' (abs, sqrt, min and
-  max are)", "layer is text, not a number".
+  where: "a bracket ( is not closed", "no function 'pow' (abs, sqrt, min,
+  max, if, first, before, after, replace, fixed, upper and lower are)",
+  "layer is text, not a number".
+
+#### Conditions, fallbacks and text
+
+Added on 2026-12-09 for the owner's utility plans, which label each service
+with three lines whose parts come and go with what was measured:
+
+    Endeavour Energy - Electricity
+    PVC Ø50mm
+    DEPTH RANGE 0.5m-0.7m - QL.B
+
+or `APPROX. DEPTH 0.7m - QL.B` for one depth, `QL.D` for none, the ` Ø300mm`
+left out when the diameter is unknown, "PVC - Polyvinylchloride" printed
+"PVC", "Concrete (Incl Reinforced)" "Concrete" and "QL-B" "QL.B". It is ONE
+template - nothing in the language is special to it - and
+`template_expression::the_utility_plan_template_prints_a_range_one_depth_or_none`
+works it for all three:
+
+    {prop.utility.owner} - {prop.utility.asset_type}
+    {=before(before(prop.utility.material, ' - '), ' (') & first(' Ø' & fixed(prop.utility.diameter * 1000, 0) & 'mm', '')}
+    {=first(if(prop.utility.depths > 1, 'DEPTH RANGE ' & fixed(prop.utility.depth_min, 1) & 'm-' & fixed(prop.utility.depth_max, 1) & 'm - ', 'APPROX. DEPTH ' & fixed(prop.utility.depth_min, 1) & 'm - '), '') & replace(prop.utility.quality_level, '-', '.')}
+
+| Written | Gives |
+|---|---|
+| `a = b`, `a <> b`, `a < b`, `a > b`, `a <= b`, `a >= b` | 1 when it holds, 0 when not: a whole number |
+| `if(test, then, else)` | `then` when the test is not 0, else `else`; only the branch taken is worked out |
+| `first(a, b, ...)` | the first value the target has; absent only when none is there |
+| `before(text, sep)` | the text before the first `sep`; all of it when `sep` is not there |
+| `after(text, sep)` | the text after the first `sep`; nothing when `sep` is not there |
+| `replace(text, find, with)` | every `find`, left to right, replaced by `with` |
+| `fixed(number, places)` | the number as text with exactly `places` decimals, 0 to 9 |
+| `upper(text)`, `lower(text)` | the text in upper or lower case |
+
+Decisions:
+
+* **A comparison binds below `+ -` and above `&`.** `prop.depth * 2 = 3.5`
+  compares the product, and `&` stays lowest of all, as it was: every value
+  is worked out before it is joined as text, a comparison too, so
+  `'deep ' & prop.depth > 1` joins the answer to the words. Rejected: the
+  spreadsheet order, `&` above the comparisons, under which that line would
+  order the text "deep 1.750" against 1 and have no answer. Comparisons do
+  not chain: `0 < z < 5` would compare 0 or 1 with 5 and always hold, so it
+  is refused as typed ("comparisons do not chain") rather than read.
+* **A truth value is a whole number, 1 or 0.** It prints as one and takes a
+  number's steps, and `if` takes any number as its test, 0 being false.
+  Rejected: a quantity of its own (true/false), which every match over
+  `LabelQuantity` - the steps, the leader values, the window's lists -
+  would have to learn, for a value nobody prints.
+* **Numbers compare as numbers, words as words, and words are never
+  ordered.** `=` and `<>` between two texts compare them exactly, case and
+  all. Everything else is compared as numbers: a text holding a number (an
+  attribute imported as "150") is read as one, as a sum reads it, and an
+  angle meets an angle only, as in a sum (`bearing > 90` is refused). `<` on
+  words, or a number beside words, has no answer: refused as typed where the
+  template shows it (`layer < 'a'`, `z = 'a'`), `?` when a property turns out
+  to hold words. Rejected: ordering text, which depends on case and on
+  language and puts "10" before "9". Numbers are compared exactly, without a
+  tolerance: there is no one tolerance for a count, a level and an area;
+  write `abs(a - b) < 0.001` for "near enough".
+* **`if` works out only the branch it takes**, so the other may read what the
+  target lacks or have no number: `if(prop.utility.depths > 1, ...range...,
+  ...one depth...)` reads no maximum for a single depth. A test that is
+  absent makes the whole field absent (absent is not zero: a missing count is
+  not "not more than one"); a test that is words, or no number, prints `?`.
+* **`first` takes the first value that is THERE.** A value with no number -
+  words times two, a division by nothing - counts as there: the field prints
+  `?` rather than passing over a mistake to the fallback, which would hide
+  it. Wrapping a part in `first(..., '')` is how a person keeps the rest of
+  the line when one value is missing, instead of losing the line.
+* **The text functions read any value as text**: words as they are, a number
+  as a field with no step writes it (1.75 is "1.750"), as `&` does.
+  `before` and `after` cut at the FIRST separator; a separator not there
+  leaves `before` all of the text and `after` nothing, so that the two
+  together are always the whole text less one separator. An empty separator
+  is never there, and an empty `find` replaces nothing (rather than putting
+  `with` between every two letters). `upper` and `lower` change ASCII letters
+  only, as the `:upper` and `:lower` steps do, so the function and the step
+  always agree.
+* **`fixed` rounds half away from zero**, as every number in the language
+  does, and never writes "-0.0". It writes a number in the units it is held
+  in (metres, square metres), so `fixed(diameter * 1000, 0)` is millimetres;
+  an angle, held in radians, is refused. More than 9 decimals, or a fraction
+  of one, is refused: a double's 15 to 17 significant digits leave nine
+  honest decimals on a value up to a million. Its result is text: a text step
+  (`:upper`) applies, a number format is refused as typed.
+* **The check works out every branch.** With no target, a template is
+  checked on stand-in values, which would take only one branch of each `if`;
+  so both branches of every `if` and every value of every `first` are worked
+  out (`Expression::check`), and a mistake in any of them is refused as
+  typed. The field's steps are checked against the first branch. A property
+  stands in as a number but may be words, so `prop.material = 'PVC'` is
+  taken.
+* **Letters beyond ASCII** in quoted text (`' Ø'`, an en dash) are read as
+  written: the expression is cut into characters, never bytes.
+* Rejected: a C-style `test ? then : else`, whose `:` would start the
+  field's steps; and a second, block-style template syntax (`{if ...}{end}`)
+  beside the expression fields, which would be a second language to parse,
+  check and rename inside, where a function is one more name in the one that
+  exists. The bounds hold as before - 64 nested brackets, signs and calls, 256
+  tokens - and the names inside `if`, `first` and the text functions are read
+  and renamed as any other (`template_fields`, `rename_template_fields`).
 
 In the window the Leaders manager's note takes it as typed, previewed as it
 is typed; a value double-clicked while the note ends inside an open `{=`
@@ -283,6 +386,13 @@ cross and the level), Point Details (number, code, level), Bearing Distance
 (whole seconds and millimetres, segments of 5 mm or more on paper), Arc
 Data, Lot Area (square metres and hectares, at the centroid, priority 10)
 and Chainage (every 20 m, ticks every 10 m).
+
+A customisation can offer label styles too, in these very members
+(`docs/customisation.md`, "Label styles and sheet notes"): installed, each
+it offers that the drawing lacks by name is added to the drawing's table,
+and a style the drawing has of that name is kept. The NSW customisation's
+`NSW Utility Service` is the three-line label of a buried service's boxed
+leader, given with `callout=box` on the leader.
 
 ## The placer
 
@@ -1404,7 +1514,8 @@ named For Selection: the selection is what it begins with.
   leader with it to each entity the Apply to / Only those that match controls
   take (`leaderTemplate...`, the selection to begin with). The **Template**
   field, with buttons that add an expression's pieces - **Calculate {=**,
-  `+ - x /`, brackets, **& join**, **' ' blank**, **New line**, and **End
+  `+ - x /`, brackets, **if(**, **first(** and **, next**, **& join**,
+  **' ' blank**, **New line**, and **End
   field }** with the format chosen (as it is, 0 to 3 decimals, upper or
   lower case); the **Attributes** table, every value across the entities
   taken with how many have it ("2 of 3") and an example, a double-click
@@ -1554,7 +1665,7 @@ it skipped dimensions, and so does the archive exporter.
 | File | What |
 |---|---|
 | `crates/katana_entity/tests/label_text.rs` | the template language: every step, DMS carry, chainage, absent lines dropped, errors named |
-| `crates/katana_entity/tests/template_expression.rs` | expression fields: order and brackets, the functions, the quantity a result keeps (and its steps), joining, an absent value dropping the line, text read as a number or refused, `?` for no number, a name with blanks, the names a template reads, every refusal as typed, the bounds, a rename inside an expression |
+| `crates/katana_entity/tests/template_expression.rs` | expression fields: order and brackets, the functions, the quantity a result keeps (and its steps), joining, an absent value dropping the line, text read as a number or refused, `?` for no number, a name with blanks, the names a template reads, every refusal as typed, the bounds, a rename inside an expression; the comparisons and where they bind, words compared exactly and never ordered, `if` working out only the branch it takes, `first` falling back past what is absent but not past a mistake, `before` `after` `replace` `upper` `lower`, `fixed` rounding half away from zero, letters beyond ASCII in quoted text, the utility plan's three-line template for a depth range, one depth and none, and every new refusal as typed (a mistake in a branch not taken included) |
 | `crates/katana_entity/tests/annotation_model.rs` | the tables' policies, text blocks, label values of every kind, anchors, the new kinds' validation, bounds and transforms |
 | `crates/katana_commands/tests/annotation_tables.rs` | the table commands, a style in use refused with its user, the change-set guards |
 | `crates/katana_storage/tests/annotation_storage.rs` | migration 11 and saving twice |
@@ -1683,11 +1794,13 @@ it skipped dimensions, and so does the archive exporter.
   The project-wide limit, as for sheets (`docs/plotting.md`). The Leaders
   manager says so in its problem line, naming the field, rather than send a
   line that sets something else.
-* **Expressions** ("Arithmetic and joining") have no condition (no "if
-  this, else that" beyond a line dropped when a value is absent), no power
-  or rounding function besides the format steps, and no units on a number
+* **Expressions** ("Arithmetic and joining") have no power function, no
+  rounding but the format steps and `fixed`, and no units on a number
   written in them (a number takes the quantity of what it meets, in model
-  units). A property whose name holds a character an expression reads as an
-  operator (`-`, `(`, `,`) or a blank at its end is read by a plain field
-  only, and a double-click in the Leaders manager always adds at the end of
-  the note, inside an expression or not.
+  units). The steps of a field whose `if` or `first` may give a number or
+  text are checked against the first branch only; one that does not apply to
+  the branch taken prints `?`. A property whose name holds a character an
+  expression reads as an operator (`-`, `(`, `,`, `=`, `<`, `>`) or a blank
+  at its end is read by a plain field only, and a double-click in the
+  Leaders manager always adds at the end of the note, inside an expression
+  or not.

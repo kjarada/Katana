@@ -41,9 +41,11 @@ mod customisation_plot_frames {
     use super::*;
 
     #[test]
-    fn the_version_that_offers_plot_frames_is_the_newest_this_build_reads() {
+    fn plot_frames_came_with_version_2_and_are_read_by_every_later_version() {
         assert_eq!(CUSTOMISATION_PLOT_FRAMES_VERSION, 2);
-        assert_eq!(CUSTOMISATION_VERSION, 2);
+        // Checked when the test compiles: a version that dropped below 2
+        // would not build.
+        const { assert!(CUSTOMISATION_VERSION >= 2) };
     }
 
     #[test]

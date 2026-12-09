@@ -471,7 +471,10 @@ pub fn label_value_names(kind: LabelKind) -> Vec<&'static str> {
 /// be worked out of values of those quantities (no text where a number must
 /// be, no angle beside a plain number) and its steps apply to what comes out.
 /// A property stands in as a number; since a property may be text, a step
-/// that applies to text is taken too when the expression reads one.
+/// that applies to text is taken too when the expression reads one, and so is
+/// `=` or `<>` between a property and text. Every branch of an `if` and every
+/// value of a `first` is worked out, and the steps are checked against the
+/// first branch's.
 fn check_expression(
     text: &str,
     steps: &[&str],
@@ -496,7 +499,7 @@ fn check_expression(
             quantity => LabelValue::of(quantity, 1.0),
         })
     };
-    let value = match expression.evaluate(&stand_in) {
+    let value = match expression.check(&stand_in, &is_property_name) {
         Ok(value) => value,
         Err(Failure::Invalid(why) | Failure::Absent(why)) => return Err(why),
     };

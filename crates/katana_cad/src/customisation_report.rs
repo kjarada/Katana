@@ -66,6 +66,11 @@ pub struct CustomisationSummary {
     pub colours: usize,
     pub automation: CustomisationAutomation,
     pub linework: LineworkCodes,
+    /// What the customisation offers its sheets and its drawings beside its
+    /// definitions and rules: label styles and sheet notes
+    /// (CustomisationState::label_styles, sheet_notes).
+    pub label_styles: usize,
+    pub sheet_notes: usize,
 }
 
 // Library definitions only: the pickers also offer the model's linetypes and
@@ -157,6 +162,8 @@ pub fn customisation_summary(document: &Document) -> CustomisationSummary {
     summary.colours = state.colours.size();
     summary.automation = state.automation;
     summary.linework = state.linework.clone();
+    summary.label_styles = state.label_styles.len();
+    summary.sheet_notes = state.sheet_notes.len();
     summary
 }
 
@@ -189,6 +196,7 @@ pub fn customisation_state_record(summary: &CustomisationSummary) -> String {
 ///   source name=NSW definitions=yes rules=yes               one a source, in load order
 ///   automation auto.codes=on auto.linework=on
 ///   linework linework.start=ST linework.end=END ... linework.rectangle=RECT
+///   offers labelstyles=3 notes=6                            only when it offers either
 ///   missing name="old symbols"                              one a name the project
 ///                                                           recorded and the session lacks
 /// ```
@@ -241,6 +249,14 @@ pub fn format_customisation_reply(summary: &CustomisationSummary) -> String {
         ));
     }
     out.push('\n');
+    // Only of a customisation that offers either: most offer neither, and
+    // their reply stays as it was.
+    if summary.label_styles != 0 || summary.sheet_notes != 0 {
+        out.push_str(&format!(
+            "offers labelstyles={} notes={}\n",
+            summary.label_styles, summary.sheet_notes
+        ));
+    }
     // What the OPEN warned of, kept in view: said once at the open, it
     // scrolled away while what those names defined still drew as plain lines.
     for name in &summary.not_loaded {
@@ -290,6 +306,9 @@ pub fn undefined_rule_names(document: &Document) -> Vec<String> {
 ///   automation   {codesOnSurveyImport, lineworkOnSurveyImport}
 ///   linework     {start, end, close, arcStart, arcEnd, join, rectangle}
 ///   colours      {name: "#RRGGBB"}, the customisation's own table
+///   labelStyles  [{name, kind}] - the label styles it offers, in its order
+///   sheetNotes   [{name, title, emphasis, lines}] - the sheet notes it offers,
+///                in its order; CUSTOMISE NOTE <name> gives one's text
 ///   problems     {rules, cannotApply, warnings, byKind: {kind: count},
 ///                 undefined: [name]} - the lint CODE CHECK prints, counted
 ///                (cannotApply is its count of rules that cannot be applied as
@@ -423,6 +442,26 @@ pub fn customisation_json_offering(document: &Document, offered: &[BuiltInEntry]
         ),
         ("linework", linework),
         ("colours", colours),
+        (
+            "labelStyles",
+            Json::array_of(state.label_styles.iter().map(|style| {
+                Json::object_of([
+                    ("name", Json::from(style.name.as_str())),
+                    ("kind", Json::from(style.kind.name())),
+                ])
+            })),
+        ),
+        (
+            "sheetNotes",
+            Json::array_of(state.sheet_notes.iter().map(|note| {
+                Json::object_of([
+                    ("name", Json::from(note.name.as_str())),
+                    ("title", Json::from(note.title.as_str())),
+                    ("emphasis", Json::from(note.emphasis.as_str())),
+                    ("lines", Json::from(note.text.split('\n').count())),
+                ])
+            })),
+        ),
         (
             "problems",
             Json::object_of([

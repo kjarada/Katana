@@ -10,6 +10,7 @@ mod sheet_view_options {
     use katana_cad::Document;
     use katana_cad::plot::PaperSize;
     use katana_cad::plotting::layout::tiling_area;
+    use katana_cad::plotting::north_arrow::NorthStyle;
     use katana_cad::plotting::section_fit::viewport_stations;
     use katana_cad::plotting::sheet_commands::add_sheet;
     use katana_cad::plotting::sheet_set::{Sheet, Viewport, ViewportKind};
@@ -141,6 +142,40 @@ mod sheet_view_options {
             shown.messages().is_empty(),
             "the window logs the line itself"
         );
+    }
+
+    #[test]
+    fn a_plans_north_style_is_chosen_in_its_properties_as_a_view_set_line() {
+        let mut document = Document::new(None);
+        let mut plan = viewport("vp1", ViewportKind::Plan, bx(30.0, 40.0, 300.0, 280.0));
+        plan.north_arrow = true;
+        add_sheet_with(
+            &mut document,
+            vec![plan, viewport("vp2", ViewportKind::Notes, bx(320.0, 40.0, 400.0, 100.0))],
+        );
+        let mut shown = shown(document, Some("vp1"));
+        // Nothing chosen: the view follows its sheet's frame.
+        assert_eq!(value_of(&shown, "sheetViewportNorthStyle"), "As the frame");
+        let steps = shown.steps();
+
+        shown.fill("sheetViewportNorthStyle", "MGA zone and GDA mark");
+        assert_eq!(only_viewport(&shown).north_style, Some(NorthStyle::Mga));
+        assert_eq!(shown.steps(), steps + 1);
+        assert_eq!(shown.document().history().undo_name(), "EDIT_VIEWPORT");
+        assert!(shown.said("> VIEW SET vp1 northstyle=mga"));
+        // The panel, built again from the document, shows the choice.
+        assert_eq!(value_of(&shown, "sheetViewportNorthStyle"), "MGA zone and GDA mark");
+
+        shown.fill("sheetViewportNorthStyle", "As the frame");
+        assert_eq!(only_viewport(&shown).north_style, None);
+        assert!(shown.said("> VIEW SET vp1 northstyle=frame"));
+        assert_eq!(shown.steps(), steps + 2);
+        assert_eq!(shown.errors(), 0);
+
+        // A notes view has no north arrow, and no style to choose.
+        shown.canvas_mut().select("vp2");
+        shown.draw();
+        assert!(!shown.has_control("sheetViewportNorthStyle"));
     }
 
     #[test]

@@ -57,15 +57,22 @@ use katana_cad::plotting::frame::{
     Frame, FrameCell, FrameRole, HorizontalJustify, SheetFrame, VerticalJustify, fit_image,
     frame_for, resolve_sheet_frame,
 };
-use katana_cad::plotting::key_plan::{KeyPlanOutline, fit_key_plan, key_plan_outlines};
+use katana_cad::plotting::key_plan::{
+    KeyPlanOutline, fit_key_plan, key_plan_outlines_in, outline_caption,
+};
 use katana_cad::plotting::legend::{LegendMetrics, layout_legend};
+use katana_cad::plotting::north_arrow::{
+    NorthStyle, NorthWords, effective_north_style, north_words,
+};
 use katana_cad::plotting::plan_grid::{
     PlanGrid, PlanGridOptions, PlanPlacement, plan_grid, plan_world_to_paper,
 };
 use katana_cad::plotting::section_fit::SectionFit;
 use katana_cad::plotting::sheet_set::{
-    FieldContext, GridStyle, Sheet, SheetSet, Viewport, ViewportKind, WorldMarkKind,
-    automatic_title, expand_template, mark_label, resolve_fields,
+    FieldContext, GridStyle, NOTE_BOXED_CAP_MM, NOTE_HEADED_TOP_MM, NOTE_HEADING_CAP_MM,
+    NOTE_LINE_PITCH, NOTE_MARGIN_MM, NOTE_SMALLEST_CAP_MM, NOTE_TEXT_CAP_MM, NoteLook, Sheet,
+    SheetSet, Viewport, ViewportKind, WorldMarkKind, automatic_title, expand_template, mark_label,
+    note_heading, note_look, resolve_fields,
 };
 use katana_cad::plotting::tables::{TableLayout, layout_viewport_table};
 use katana_cad::scene::{SceneBuilder, SceneLayers, SceneOptions, SceneSurface, render_layers};
@@ -294,6 +301,14 @@ const OUTLINE_INK: Color = Color::rgb(200, 0, 30);
 const OUTLINE_FILL: Color = Color::rgba(200, 0, 30, 18);
 const HERE_INK: Color = Color::rgb(0, 80, 180);
 const HERE_FILL: Color = Color::rgba(0, 110, 230, 90);
+// A key plan of a series (an overview's): its sheets dashed thin in black, 2 mm dashes and 1 mm
+// gaps as the owner's reference overview dashes them, labelled "Sheet N" in 2.5 mm bold capitals,
+// the view titles' size.
+const SERIES_OUTLINE_DASH_MM: [f64; 2] = [2.0, 1.0];
+const SERIES_LABEL_CAP_MM: f64 = 2.5;
+// A notes view's light grey ground ("shaded"), and the red of a warning.
+const NOTE_SHADE: Color = Color::rgb(225, 225, 225);
+const WARNING_INK: Color = Color::rgb(230, 0, 0);
 
 // The plot style (plotting::plot_style) is applied HERE, in the pens, the text setter and
 // paper_fill, and nowhere else: every colour the sheet painter puts on paper passes through one of
@@ -1020,20 +1035,29 @@ fn paint_scale_bar(
     );
 }
 
-/// North, drawn where the world's +Y points on the paper.
+/// North, drawn where the world's +Y points on the paper; with the MGA style's `words`, the grid's
+/// name and the datum's mark under it (north_words_place).
 fn paint_north_arrow(
     canvas: &mut dyn Canvas,
     paper: &Paper<'_>,
     text: &TextSetter<'_>,
     rect: &Box2,
     rotation: f64,
+    words: Option<&NorthWords>,
 ) {
     let radius = NORTH_ARROW_RADIUS;
     let centre = north_arrow_centre(rect);
     let north = PI / 2.0 - rotation; // paper angle of world +Y
     let at =
         |along: f64, across: f64| paper.at(centre + rotated(Point2::new(along, across), north));
-    knock_out(canvas, paper, &north_arrow_box(rect));
+    let place = words.map(|words| north_words_place(canvas.metrics(), text, rect, words));
+    knock_out(
+        canvas,
+        paper,
+        &place
+            .as_ref()
+            .map_or_else(|| north_arrow_box(rect), |place| place.knocked),
+    );
     canvas.set_pen(paper_pen(paper, INK, 0.25));
     canvas.set_brush(Brush::none());
     let middle = paper.at(centre);
@@ -1062,6 +1086,126 @@ fn paint_north_arrow(
         &n,
         1.0,
     );
+    let (Some(words), Some(place)) = (words, place) else {
+        return;
+    };
+    text.draw(canvas, place.label_at, &words.label, &north_label_style(), 1.0);
+    if let (Some(datum), Some(mark)) = (words.datum, place.mark) {
+        canvas.set_pen(paper_pen(paper, INK, 0.25));
+        canvas.set_brush(Brush::none());
+        let corner = paper.mm(GDA_MARK_CORNER_MM);
+        canvas.draw_rounded_rect(paper.at_box(&mark), corner, corner);
+        let middle = mark.center();
+        let style = gda_mark_style();
+        let half_pitch = GDA_MARK_HEIGHT_MM / 4.0;
+        text.draw(
+            canvas,
+            Point2::new(middle.x, middle.y + half_pitch),
+            "GDA",
+            &style,
+            1.0,
+        );
+        text.draw(
+            canvas,
+            Point2::new(middle.x, middle.y - half_pitch),
+            datum.year(),
+            &style,
+            1.0,
+        );
+    }
+}
+
+// The MGA style's words (cad's north_arrow): the grid's name under the arrow in the size of the
+// scale bar's words, and the datum's mark under that - "GDA" over the year in a rounded box, as
+// the owner's utility plans print it. Sizes in paper millimetres: the mark is wide enough for
+// "2020" in 1.5 mm bold capitals (about 5 mm of Arial) with a millimetre and more either side.
+const NORTH_LABEL_CAP_MM: f64 = 1.6;
+const GDA_MARK_WIDTH_MM: f64 = 8.0;
+const GDA_MARK_HEIGHT_MM: f64 = 6.0;
+const GDA_MARK_CORNER_MM: f64 = 1.2;
+const GDA_MARK_CAP_MM: f64 = 1.5;
+// The words keep this clear of the view's right edge when the label is wider than the arrow.
+const NORTH_WORDS_EDGE_MM: f64 = 1.5;
+
+fn north_label_style() -> TextStyle {
+    TextStyle {
+        cap_mm: NORTH_LABEL_CAP_MM,
+        x_factor: 0.9,
+        horizontal: HorizontalJustify::Centre,
+        vertical: VerticalJustify::Top,
+        ..TextStyle::default()
+    }
+}
+
+fn gda_mark_style() -> TextStyle {
+    TextStyle {
+        cap_mm: GDA_MARK_CAP_MM,
+        bold: true,
+        horizontal: HorizontalJustify::Centre,
+        vertical: VerticalJustify::Middle,
+        ..TextStyle::default()
+    }
+}
+
+/// Where the MGA style's words go, and the paper the arrow with them knocks out.
+struct NorthWordsPlace {
+    /// The label's top centre.
+    label_at: Point2,
+    /// The datum's rounded box; None without a datum.
+    mark: Option<Box2>,
+    knocked: Box2,
+}
+
+/// The words in a column under the arrow, centred on it unless the label is so wide that would run
+/// it past the view's right edge, then moved left just enough. The arrow itself does not move, so
+/// a view that changes style keeps its arrow where it was.
+fn north_words_place(
+    metrics: &dyn FontMetrics,
+    text: &TextSetter<'_>,
+    rect: &Box2,
+    words: &NorthWords,
+) -> NorthWordsPlace {
+    let label_width = text.width_mm(metrics, &words.label, &north_label_style());
+    let mark_width = if words.datum.is_some() {
+        GDA_MARK_WIDTH_MM
+    } else {
+        0.0
+    };
+    let half = katana_math::cpp::max(label_width, mark_width) / 2.0;
+    let centre = north_arrow_centre(rect);
+    let x = katana_math::cpp::min(centre.x, rect.max.x - NORTH_WORDS_EDGE_MM - half);
+    let label_top = centre.y - NORTH_ARROW_RADIUS - 1.2;
+    let mark = words.datum.map(|_| {
+        let top = label_top - NORTH_LABEL_CAP_MM - 1.0;
+        Box2::new(
+            Point2::new(x - GDA_MARK_WIDTH_MM / 2.0, top - GDA_MARK_HEIGHT_MM),
+            Point2::new(x + GDA_MARK_WIDTH_MM / 2.0, top),
+        )
+    });
+    let bottom = mark.map_or(label_top - NORTH_LABEL_CAP_MM, |mark| mark.min.y) - 1.0;
+    let arrow = north_arrow_box(rect);
+    NorthWordsPlace {
+        label_at: Point2::new(x, label_top),
+        mark,
+        knocked: Box2::new(
+            Point2::new(katana_math::cpp::min(arrow.min.x, x - half - 1.0), bottom),
+            Point2::new(katana_math::cpp::max(arrow.max.x, x + half + 1.0), arrow.max.y),
+        ),
+    }
+}
+
+/// The paper a view's north arrow knocks out, and so what a coordinate grid's labels keep off:
+/// the arrow's box, and with the MGA style's words their column too.
+fn north_box(
+    metrics: &dyn FontMetrics,
+    text: &TextSetter<'_>,
+    rect: &Box2,
+    words: Option<&NorthWords>,
+) -> Box2 {
+    words.map_or_else(
+        || north_arrow_box(rect),
+        |words| north_words_place(metrics, text, rect, words).knocked,
+    )
 }
 
 fn title_style() -> TextStyle {
@@ -1450,6 +1594,19 @@ impl SheetPainter<'_, '_> {
         self.stats.problems.push(format!("{}: {what}", viewport.id));
     }
 
+    /// What `viewport`'s north arrow carries under it: nothing for the plain arrow; for the MGA
+    /// style the grid's name and the datum's mark the project's coordinate system gives (cad's
+    /// north_words), the style the view's own or its sheet's frame's (effective_north_style, with
+    /// the frames the customisation offers, as the frame itself is resolved).
+    fn north_words_of(&self, viewport: &Viewport) -> Option<NorthWords> {
+        let sheet = self.set.sheets.get(self.index)?;
+        let offered = offered_frames(self.source);
+        match effective_north_style(viewport, sheet, offered.as_deref()) {
+            NorthStyle::Plain => None,
+            NorthStyle::Mga => Some(north_words(&self.source.fields.coordinate_system)),
+        }
+    }
+
     fn paint_plan_viewport(
         &mut self,
         viewport: &Viewport,
@@ -1540,6 +1697,7 @@ impl SheetPainter<'_, '_> {
             return None;
         }
         let style = grid_label_style();
+        let north_words = self.north_words_of(viewport);
         let grid = {
             let metrics = self.canvas.metrics();
             let label_width = |label: &str| text.width_mm(metrics, label, &style);
@@ -1550,7 +1708,12 @@ impl SheetPainter<'_, '_> {
             };
             // The furniture paint_viewport draws over the plan, which the labels keep off.
             if viewport.north_arrow {
-                options.keep_out.push(north_arrow_box(&viewport.rect));
+                options.keep_out.push(north_box(
+                    metrics,
+                    text,
+                    &viewport.rect,
+                    north_words.as_ref(),
+                ));
             }
             if viewport.scale_bar {
                 options
@@ -1630,7 +1793,7 @@ impl SheetPainter<'_, '_> {
                 centre: at.centre,
             }
         };
-        let outlines = key_plan_outlines(self.set, self.index, Some(&placer));
+        let outlines = key_plan_outlines_in(self.set, self.index, &viewport.series, Some(&placer));
         let on_paper = |outline: &KeyPlanOutline| -> Vec<Point2> {
             outline
                 .corners
@@ -1638,6 +1801,10 @@ impl SheetPainter<'_, '_> {
                 .map(|corner| plan_world_to_paper(viewport, &placed, *corner))
                 .collect()
         };
+        if !viewport.series.is_empty() {
+            self.paint_series_outlines(viewport, &outlines, &on_paper, text, paper);
+            return;
+        }
         // The other sheets first, then this sheet's over them in a fill of its own - "you are
         // here" - so no neighbour's outline hides it.
         for current in [false, true] {
@@ -1692,6 +1859,58 @@ impl SheetPainter<'_, '_> {
                 &style,
                 1.0,
             );
+        }
+    }
+
+    /// A key plan of a series, as an overview draws it: each of the series' plans outlined thin
+    /// and dashed in black, unfilled, so the imagery under them reads, and "Sheet N" in bold
+    /// black on a white ground at its middle, after every outline so none crosses a label.
+    fn paint_series_outlines(
+        &mut self,
+        viewport: &Viewport,
+        outlines: &[KeyPlanOutline],
+        on_paper: &dyn Fn(&KeyPlanOutline) -> Vec<Point2>,
+        text: &TextSetter<'_>,
+        paper: &Paper<'_>,
+    ) {
+        self.canvas
+            .set_pen(dashed_pen(paper, INK, 0.25, &SERIES_OUTLINE_DASH_MM));
+        self.canvas.set_brush(Brush::none());
+        for outline in outlines {
+            let ring: Vec<PointF> = on_paper(outline)
+                .into_iter()
+                .map(|point| paper.at(point))
+                .collect();
+            self.canvas.draw_polygon(&ring, FillRule::OddEven);
+        }
+        let style = TextStyle {
+            cap_mm: SERIES_LABEL_CAP_MM,
+            bold: true,
+            horizontal: HorizontalJustify::Centre,
+            vertical: VerticalJustify::Middle,
+            ..TextStyle::default()
+        };
+        for outline in outlines {
+            let caption = outline_caption(viewport, outline);
+            if !outline.labelled || caption.is_empty() {
+                continue;
+            }
+            let mut extent = Box2::default();
+            for point in on_paper(outline) {
+                extent.expand(point);
+            }
+            let middle = extent.center();
+            let half_width = 0.5 * text.width_mm(self.canvas.metrics(), &caption, &style) + 0.6;
+            let half_height = 0.5 * style.cap_mm + 0.6;
+            knock_out(
+                &mut *self.canvas,
+                paper,
+                &Box2::new(
+                    Point2::new(middle.x - half_width, middle.y - half_height),
+                    Point2::new(middle.x + half_width, middle.y + half_height),
+                ),
+            );
+            text.draw(&mut *self.canvas, middle, &caption, &style, 1.0);
         }
     }
 
@@ -2023,48 +2242,110 @@ impl SheetPainter<'_, '_> {
         }
     }
 
+    /// A notes view: its heading (its title, or NOTES for a plain one; none for an emphasised one
+    /// without a title) underlined, then its text wrapped to the view. Emphasised as note_look
+    /// reads Viewport::emphasis: bold, red and bold for a warning, on a light grey ground, or
+    /// centred and larger inside a frame of a colour - a legend box. Text that does not fit at its
+    /// size is set smaller, down to NOTE_SMALLEST_CAP_MM, rather than cut off; below that the
+    /// lines that still do not fit are left out.
     fn paint_notes(&mut self, viewport: &Viewport, text: &TextSetter<'_>, paper: &Paper<'_>) {
-        let head = TextStyle {
-            cap_mm: 2.5,
-            bold: true,
-            ..TextStyle::default()
-        };
+        let look = note_look(&viewport.emphasis);
         let r = &viewport.rect;
-        text.draw(
-            &mut *self.canvas,
-            Point2::new(r.min.x + 2.5, r.max.y - 5.0),
-            "NOTES",
-            &head,
-            1.0,
-        );
-        self.canvas.set_pen(paper_pen(paper, INK, 0.35));
-        let underline = text.width_mm(self.canvas.metrics(), "NOTES", &head);
-        self.canvas.draw_line(
-            paper.at(Point2::new(r.min.x + 2.5, r.max.y - 6.0)),
-            paper.at(Point2::new(r.min.x + 2.5 + underline, r.max.y - 6.0)),
-        );
-        let body = TextStyle {
-            cap_mm: 2.0,
+        if look.shaded {
+            self.canvas
+                .fill_rect(paper.at_box(r), &paper_shade(paper, NOTE_SHADE));
+        }
+        let heading = note_heading(&viewport.title, &viewport.emphasis);
+        let mut words = viewport.text.clone();
+        // Where the words go, and from how far down.
+        let mut inner = *r;
+        let mut top = r.max.y - NOTE_MARGIN_MM;
+        if let Some([red, green, blue]) = look.frame {
+            let inset = 0.5 * NOTE_MARGIN_MM;
+            inner = Box2::new(
+                Point2::new(r.min.x + inset, r.min.y + inset),
+                Point2::new(r.max.x - inset, r.max.y - inset),
+            );
+            self.canvas
+                .set_pen(paper_pen(paper, Color::rgb(red, green, blue), 0.5));
+            self.canvas.set_brush(Brush::none());
+            self.canvas.draw_rect(paper.at_box(&inner));
+            // A legend box's title is its first line, inside the frame with the rest.
+            if !viewport.title.is_empty() {
+                words = format!("{}\n{words}", viewport.title);
+            }
+        } else if !heading.is_empty() {
+            let head = TextStyle {
+                cap_mm: NOTE_HEADING_CAP_MM,
+                bold: true,
+                ..TextStyle::default()
+            };
+            text.draw(
+                &mut *self.canvas,
+                Point2::new(r.min.x + NOTE_MARGIN_MM, r.max.y - 5.0),
+                &heading,
+                &head,
+                1.0,
+            );
+            self.canvas.set_pen(paper_pen(paper, INK, 0.35));
+            let underline = katana_math::cpp::min(
+                text.width_mm(self.canvas.metrics(), &heading, &head),
+                r.width() - 2.0 * NOTE_MARGIN_MM,
+            );
+            self.canvas.draw_line(
+                paper.at(Point2::new(r.min.x + NOTE_MARGIN_MM, r.max.y - 6.0)),
+                paper.at(Point2::new(r.min.x + NOTE_MARGIN_MM + underline, r.max.y - 6.0)),
+            );
+            top = r.max.y - NOTE_HEADED_TOP_MM;
+        }
+        let boxed = look.frame.is_some();
+        let width = katana_math::cpp::max(inner.width() - 2.0 * NOTE_MARGIN_MM, 5.0);
+        let room = if boxed {
+            inner.height() - 2.0 * NOTE_MARGIN_MM
+        } else {
+            top - r.min.y - 1.0
+        };
+        let mut body = TextStyle {
+            cap_mm: if boxed {
+                NOTE_BOXED_CAP_MM
+            } else {
+                NOTE_TEXT_CAP_MM
+            },
             x_factor: 0.9,
+            bold: look.bold,
+            colour: if look.red { WARNING_INK } else { INK },
+            horizontal: if boxed {
+                HorizontalJustify::Centre
+            } else {
+                HorizontalJustify::Left
+            },
             vertical: VerticalJustify::Top,
             ..TextStyle::default()
         };
-        let lines = text.wrap(
-            self.canvas.metrics(),
-            &viewport.text,
-            &body,
-            katana_math::cpp::max(r.width() - 5.0, 5.0),
-        );
-        let spacing = 1.6 * body.cap_mm;
-        let fit = ((r.height() - 10.0) / spacing).floor() as i64;
+        let mut lines = text.wrap(self.canvas.metrics(), &words, &body, width);
+        // Smaller a tenth at a time until every line fits, as a person would set a long note.
+        while lines.len() as f64 * NOTE_LINE_PITCH * body.cap_mm > room
+            && body.cap_mm > NOTE_SMALLEST_CAP_MM
+        {
+            body.cap_mm = katana_math::cpp::max(0.9 * body.cap_mm, NOTE_SMALLEST_CAP_MM);
+            lines = text.wrap(self.canvas.metrics(), &words, &body, width);
+        }
+        let spacing = NOTE_LINE_PITCH * body.cap_mm;
+        let fit = (room / spacing).floor() as i64;
         let shown = &lines[..lines.len().min(fit.max(0) as usize)];
+        let anchor = if boxed {
+            let block = shown.len() as f64 * spacing;
+            Point2::new(inner.center().x, inner.center().y + 0.5 * block)
+        } else {
+            Point2::new(r.min.x + NOTE_MARGIN_MM, top)
+        };
         text.draw(
             &mut *self.canvas,
-            Point2::new(r.min.x + 2.5, r.max.y - 9.0),
+            anchor,
             &shown.join("\n"),
             &TextStyle {
                 line_spacing_mm: spacing,
-                ..body.clone()
+                ..body
             },
             1.0,
         );
@@ -2223,12 +2504,14 @@ impl SheetPainter<'_, '_> {
         let plan_like =
             viewport.kind == ViewportKind::Plan || viewport.kind == ViewportKind::KeyPlan;
         if drawn && plan_like && viewport.north_arrow {
+            let words = self.north_words_of(viewport);
             paint_north_arrow(
                 &mut *self.canvas,
                 paper,
                 text,
                 &viewport.rect,
                 viewport.rotation,
+                words.as_ref(),
             );
         }
         if drawn && plan_like && viewport.scale_bar {
@@ -2253,9 +2536,16 @@ impl SheetPainter<'_, '_> {
         }
         self.canvas.restore();
 
-        self.canvas.set_pen(paper_pen(paper, INK, 0.25));
-        self.canvas.set_brush(Brush::none());
-        self.canvas.draw_rect(device);
+        // An emphasised note draws its own edge - a grey ground, a coloured frame, or none for a
+        // warning that stands in the open as the owner's overview sheets set them - and is not
+        // boxed in black besides.
+        let own_edge = viewport.kind == ViewportKind::Notes
+            && note_look(&viewport.emphasis) != NoteLook::default();
+        if !own_edge {
+            self.canvas.set_pen(paper_pen(paper, INK, 0.25));
+            self.canvas.set_brush(Brush::none());
+            self.canvas.draw_rect(device);
+        }
         if drawn {
             self.stats.viewports_drawn += 1;
         }
@@ -2512,7 +2802,8 @@ pub fn resolve_plan_viewport(viewport: &Viewport, source: &SheetSource<'_>) -> R
 }
 
 /// The same for a viewport on sheet `sheet_index` of `set`, which is what the painter draws: an
-/// automatic key plan fits every sheet's plan outline (key_plan_outlines), the drawing only when
+/// automatic key plan fits every plan outline it draws (key_plan_outlines_in its series), the
+/// drawing only when
 /// there is none (fit_key_plan). Any other viewport resolves as above.
 pub fn resolve_plan_viewport_on_sheet(
     viewport: &Viewport,
@@ -2534,7 +2825,7 @@ pub fn resolve_plan_viewport_on_sheet(
             centre: at.centre,
         }
     };
-    let outlines = key_plan_outlines(set, sheet_index, Some(&placer));
+    let outlines = key_plan_outlines_in(set, sheet_index, &viewport.series, Some(&placer));
     // The drawing is only the fallback for a set with no plan to frame.
     let drawing = if outlines.is_empty() {
         plan_drawn_bounds(&source.plan, &viewport.hidden_layers, &BTreeSet::new())

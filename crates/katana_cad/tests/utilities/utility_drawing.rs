@@ -187,6 +187,16 @@ const NEARLY_ONE_PLACE: &str = concat!(
     "S1,S1-4,110.0,200.0,EML,,,,0.10,,,\n",
 );
 
+// A sewer located at three places 4 m apart, its depth recorded at the first
+// and the last and not at the middle: one QL-B run (each vertex QL-B by its
+// 0.10 m, each segment inside the 10 m detected spacing).
+const DEPTH_AT_TWO_OF_THREE: &str = concat!(
+    "line,point,easting,northing,method,depth,h_unc,type\n",
+    "S9,S9-1,0.0,0.0,EML,0.5,0.10,sewer\n",
+    "S9,S9-2,4.0,0.0,EML,,0.10,\n",
+    "S9,S9-3,8.0,0.0,EML,0.7,0.10,\n",
+);
+
 // A colour's place on the hue wheel, as the textbook HSV model puts it: hue in
 // degrees (red 0, yellow 60, green 120, blue 240), saturation and value 0 to 1.
 // Independent of the program: it is what says "this sRGB is orange".
@@ -876,6 +886,90 @@ mod utility_drawing {
             text(point(&delivery, "G1"), keys::LEVEL_REFERENCE),
             "unknown"
         );
+    }
+
+    #[test]
+    fn a_run_says_the_least_and_greatest_of_its_recorded_depths_and_how_many_it_has() {
+        let drawing = drawn(&parsed(DEPTH_AT_TWO_OF_THREE), &defaults());
+        let runs = of(&drawing, "S9", EntityType::Polyline);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(text(&runs[0], keys::QUALITY_LEVEL), "QL-B");
+        // 0.5 and 0.7 recorded, the middle vertex unrecorded and not a zero.
+        double_eq(real(&runs[0], keys::DEPTH_MIN), 0.5);
+        double_eq(real(&runs[0], keys::DEPTH_MAX), 0.7);
+        assert_eq!(
+            runs[0].properties.get(keys::DEPTHS),
+            Some(&PropertyValue::Integer(2))
+        );
+        // A point says its own depth the same way, so one label reads both.
+        let first = point(&drawing, "S9-1");
+        double_eq(real(first, keys::DEPTH_MIN), 0.5);
+        double_eq(real(first, keys::DEPTH_MAX), 0.5);
+        assert_eq!(
+            first.properties.get(keys::DEPTHS),
+            Some(&PropertyValue::Integer(1))
+        );
+        let middle = point(&drawing, "S9-2");
+        for key in [keys::DEPTH_MIN, keys::DEPTH_MAX, keys::DEPTHS] {
+            assert!(!has(middle, key), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_run_with_no_recorded_depth_has_no_depth_range_though_its_levels_are_known() {
+        // The sample records levels and no depth: W1-2, W1-3 and E1 have a
+        // service level below a surface, which is a cover, not a depth found.
+        let drawing = drawn(&sample(), &defaults());
+        for entity in &drawing.entities {
+            for key in [keys::DEPTH_MIN, keys::DEPTH_MAX, keys::DEPTHS] {
+                assert!(
+                    !has(entity, key),
+                    "{} {} has {key}",
+                    text(entity, keys::LINE),
+                    text(entity, keys::VERTEX)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_drawn_service_names_its_as5488_asset_type() {
+        // AS 5488.2 Table A.4's names, by hand: recycled water is a water
+        // service; "other" and unknown are not specified.
+        let expected = [
+            (UtilityType::Unknown, "Not Specified"),
+            (UtilityType::Electricity, "Electricity"),
+            (UtilityType::Telecommunications, "Communication"),
+            (UtilityType::Gas, "Gas"),
+            (UtilityType::Water, "Water"),
+            (UtilityType::RecycledWater, "Water"),
+            (UtilityType::FireService, "Fire Service"),
+            (UtilityType::Sewer, "Sewer"),
+            (UtilityType::Stormwater, "Drainage"),
+            (UtilityType::Fuel, "Petroleum"),
+            (UtilityType::IntelligentTransport, "ITS"),
+            (UtilityType::Other, "Not Specified"),
+        ];
+        assert_eq!(expected.len(), every_type().len());
+        for (kind, name) in expected {
+            let schedule = format!(
+                "line,point,easting,northing,method,h_unc,type\n\
+                 L1,L1-1,0.0,0.0,EML,0.10,{}\n\
+                 L1,L1-2,5.0,0.0,EML,0.10,\n",
+                utility_type_word(kind)
+            );
+            let drawing = drawn(&parsed(&schedule), &defaults());
+            let entities = of(&drawing, "L1", EntityType::Polyline)
+                .into_iter()
+                .chain(of(&drawing, "L1", EntityType::Point));
+            let mut seen = 0;
+            for entity in entities {
+                assert_eq!(text(&entity, keys::TYPE), utility_type_word(kind));
+                assert_eq!(text(&entity, keys::ASSET_TYPE), name, "{kind:?}");
+                seen += 1;
+            }
+            assert_eq!(seen, 3, "{kind:?}: one run and two points");
+        }
     }
 
     #[test]

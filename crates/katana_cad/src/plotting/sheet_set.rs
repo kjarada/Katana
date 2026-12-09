@@ -32,6 +32,7 @@ use crate::plotting::frame::{
     BUILT_IN_FRAME_ID, built_in_frame, compiled_in_frame, frame_scale_for,
 };
 use crate::plotting::layout::tiling_rank;
+use crate::plotting::north_arrow::NorthStyle;
 use crate::plotting::page_setup::PageSetup;
 
 /// What a viewport shows. Every kind has a tiling rank (layout.rs).
@@ -204,6 +205,10 @@ pub struct Viewport {
     /// Empty: automatic_title().
     pub title: String,
     pub north_arrow: bool,
+    /// How the north arrow is drawn (north_arrow.rs); None follows the
+    /// sheet's frame (sheet_north_style), which is plain unless the frame
+    /// says otherwise.
+    pub north_style: Option<NorthStyle>,
     pub scale_bar: bool,
     /// Tiling and snapping leave a locked viewport alone.
     pub locked: bool,
@@ -218,6 +223,14 @@ pub struct Viewport {
     /// round spacing about 50 mm apart on the paper (plan_grid.rs).
     pub grid_style: GridStyle,
     pub grid_interval: f64,
+    /// KeyPlan: outline only the plans of the sheets in this series (Sheet::
+    /// series), in the overview's look - thin dashed black outlines labelled
+    /// "Sheet N" - at a round scale a person reads easily when automatic
+    /// (round_scale_at_least). Empty: every sheet, in red, at a ladder scale.
+    pub series: String,
+    /// Notes: how the text is set - a name note_look reads ("" plain, "bold",
+    /// "warning", "shaded", "boxed-magenta" ...), kept as written.
+    pub emphasis: String,
 }
 
 impl Default for Viewport {
@@ -237,6 +250,7 @@ impl Default for Viewport {
             hidden_layers: LayerOverrides::default(),
             title: String::new(),
             north_arrow: false,
+            north_style: None,
             scale_bar: false,
             locked: false,
             text: String::new(),
@@ -245,9 +259,120 @@ impl Default for Viewport {
             legend_scope: LegendScope::ThisSheet,
             grid_style: GridStyle::None,
             grid_interval: 0.0,
+            series: String::new(),
+            emphasis: String::new(),
         }
     }
 }
+
+/// How a notes view sets its text, read from Viewport::emphasis: what the
+/// painter draws and what the overview generator sizes a note by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoteLook {
+    /// The text in bold.
+    pub bold: bool,
+    /// The text in red, bold: a warning a reader must not miss.
+    pub red: bool,
+    /// A light grey ground under the whole view, as a classification note is
+    /// set apart from the rest.
+    pub shaded: bool,
+    /// A frame of this colour (its red, green and blue) inside the view, the
+    /// text centred and larger in it: a legend box naming what an outline of
+    /// that colour on the plan means.
+    pub frame: Option<[u8; 3]>,
+}
+
+// The frame colours a boxed note may name: the plain screen colours of those
+// names, the green and the red darkened so a 0.5 mm frame of them reads on white paper.
+const NOTE_FRAME_COLOURS: [(&str, [u8; 3]); 5] = [
+    ("magenta", [255, 0, 255]),
+    ("green", [0, 200, 0]),
+    ("red", [230, 0, 0]),
+    ("blue", [0, 0, 255]),
+    ("black", [0, 0, 0]),
+];
+
+/// The emphases a notes view takes, as a refusal lists them.
+pub const NOTE_EMPHASES: &str = "plain, bold, warning, shaded, or boxed- and one of magenta, \
+                                 green, red, blue and black";
+
+/// The stored name of an emphasis typed in any letter case, with the words a
+/// person reaches for ("red" is a warning, "grey" is shaded, "plain" and
+/// "none" are no emphasis, stored as ""); None for a word that is none of
+/// them.
+pub fn note_emphasis_from(text: &str) -> Option<String> {
+    let word = text.trim().to_ascii_lowercase();
+    let stored = match word.as_str() {
+        "" | "plain" | "none" | "normal" => "",
+        "bold" => "bold",
+        "warning" | "red" => "warning",
+        "shaded" | "grey" | "gray" => "shaded",
+        _ => {
+            let colour = word
+                .strip_prefix("boxed-")
+                .or_else(|| word.strip_prefix("boxed"))?;
+            if !NOTE_FRAME_COLOURS.iter().any(|(name, _)| *name == colour) {
+                return None;
+            }
+            return Some(format!("boxed-{colour}"));
+        }
+    };
+    Some(String::from(stored))
+}
+
+/// What `emphasis` asks of the painter. A name it does not know (a later
+/// version's) is set plain rather than not at all.
+pub fn note_look(emphasis: &str) -> NoteLook {
+    let stored = note_emphasis_from(emphasis).unwrap_or_default();
+    let mut look = NoteLook::default();
+    match stored.as_str() {
+        "bold" => look.bold = true,
+        "warning" => {
+            look.bold = true;
+            look.red = true;
+        }
+        "shaded" => look.shaded = true,
+        boxed => {
+            if let Some(colour) = boxed.strip_prefix("boxed-") {
+                look.frame = NOTE_FRAME_COLOURS
+                    .iter()
+                    .find(|(name, _)| *name == colour)
+                    .map(|(_, rgb)| *rgb);
+            }
+        }
+    }
+    look
+}
+
+/// The heading a notes view with `title` and `emphasis` prints: its title, or
+/// "NOTES" for a plain one with none. An emphasised note with no title has no
+/// heading: a warning or a legend box is its own words.
+pub fn note_heading(title: &str, emphasis: &str) -> String {
+    if !title.is_empty() {
+        return String::from(title);
+    }
+    if note_look(emphasis) == NoteLook::default() {
+        return String::from("NOTES");
+    }
+    String::new()
+}
+
+/// The sizes a notes view is set at (sheet_painter.rs paints by them, and
+/// the overview generator estimates a note's height by them): the heading's
+/// capitals, the text's, a boxed note's larger text, the line pitch as a
+/// multiple of the capitals, the margin inside the view, and how far below
+/// the top the text starts under a heading (the heading's baseline 5 mm
+/// down, its underline 6 mm).
+pub const NOTE_HEADING_CAP_MM: f64 = 2.5;
+pub const NOTE_TEXT_CAP_MM: f64 = 2.0;
+pub const NOTE_BOXED_CAP_MM: f64 = 3.0;
+pub const NOTE_LINE_PITCH: f64 = 1.6;
+pub const NOTE_MARGIN_MM: f64 = 2.5;
+pub const NOTE_HEADED_TOP_MM: f64 = 9.0;
+/// The smallest capitals the painter shrinks a note's text to so that all
+/// of it fits its view: 1.2 mm, the smallest the key plan's numbers are set
+/// at (sheet_painter.rs).
+pub const NOTE_SMALLEST_CAP_MM: f64 = 1.2;
 
 /// The scale and centre a plan viewport is drawn at once "auto" is decided:
 /// what the legend reads its window from (legend.rs) and what preflight
@@ -286,6 +411,11 @@ pub struct Sheet {
     pub fields: BTreeMap<String, String>,
     /// Back to front.
     pub viewports: Vec<Viewport>,
+    /// The series the sheet belongs to ("utilities", "drainage"): one set
+    /// may hold several, each with its overview and its plans, numbered on
+    /// through the whole set. A key plan of a series outlines only its plans
+    /// (Viewport::series). Empty: none.
+    pub series: String,
 }
 
 impl Default for Sheet {
@@ -299,6 +429,7 @@ impl Default for Sheet {
             frame_legend: true,
             fields: BTreeMap::new(),
             viewports: Vec::new(),
+            series: String::new(),
         }
     }
 }

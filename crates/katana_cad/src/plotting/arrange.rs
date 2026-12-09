@@ -53,7 +53,7 @@ use crate::layer_overrides::LayerOverrides;
 use crate::plot::{PaperSize, SHEET_SCALES, sheet_scale_at_least};
 use crate::plotting::frame::BUILT_IN_FRAME_ID;
 use crate::plotting::generators::{LayoutRequest, SheetTemplate, blank_sheet, smart_layout};
-use crate::plotting::key_plan::{PlanPlacer, key_plan_outlines, model_placer};
+use crate::plotting::key_plan::{PlanPlacer, key_plan_outlines_in, model_placer};
 use crate::plotting::layout::{
     SizeMm, TilingPreset, minimum_size, preset_cells, tiling_area, tiling_rank,
 };
@@ -1028,7 +1028,7 @@ pub fn viewport_content(model: &Model, viewport: &Viewport) -> Vec<Point2> {
 
 /// The same for a viewport of `set`, where a key plan's content is what the
 /// painter fits it to: the outlines of the sheets' plans, live
-/// (key_plan_outlines, each automatic plan placed by `place`, by place_plan
+/// (key_plan_outlines_in its series, each automatic plan placed by `place`, by place_plan
 /// over `model` when none is given), and the drawing only when the set has no
 /// plan to outline. The outlines it stored when it was made are stale and not
 /// counted. Any other viewport is as above.
@@ -1051,7 +1051,12 @@ pub fn viewport_content_in_set(
         None => &placer,
     };
     let mut points: Vec<Point2> = Vec::new();
-    for outline in key_plan_outlines(set, on_sheet.unwrap_or(set.sheets.len()), Some(chosen)) {
+    for outline in key_plan_outlines_in(
+        set,
+        on_sheet.unwrap_or(set.sheets.len()),
+        &viewport.series,
+        Some(chosen),
+    ) {
         points.extend(outline.corners);
     }
     points.retain(|point| point.is_finite());

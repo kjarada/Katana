@@ -11,6 +11,10 @@
 //!                         with nothing drawn in them
 //! strip_sheets            an alignment in strips rotated to its bearing, with
 //!                         match lines at chainages
+//! along_sheets            an alignment in north-up tiles, each overlapping the
+//!                         next, with match lines at chainages
+//! overview_sheet          a series' overview: its notes down the left, a key
+//!                         plan of its sheets at a round scale filling the rest
 //! cross_section_sheets    cross sections in rows and columns at one scale and
 //!                         exaggeration, in chainage order, onto as many sheets
 //!                         as it takes
@@ -39,8 +43,9 @@ use crate::plotting::layout::{
 };
 use crate::plotting::section_fit::fit_exaggeration;
 use crate::plotting::sheet_set::{
-    Sheet, SheetSet, Viewport, ViewportKind, WorldMark, WorldMarkKind, drawing_area, new_sheet_ids,
-    new_viewport_ids, std_fixed,
+    NOTE_BOXED_CAP_MM, NOTE_HEADED_TOP_MM, NOTE_LINE_PITCH, NOTE_MARGIN_MM, NOTE_TEXT_CAP_MM, Sheet,
+    SheetSet, Viewport, ViewportKind, WorldMark, WorldMarkKind, drawing_area, new_sheet_ids,
+    new_viewport_ids, note_heading, note_look, std_fixed,
 };
 use crate::section::{SectionOptions, SectionSurfaceInput, extract_section, section_stations};
 
@@ -124,6 +129,59 @@ impl Default for StripRequest {
             plan_rect: None,
         }
     }
+}
+
+/// How much of the alignment neighbouring north-up tiles both show when
+/// nothing says otherwise: 10 m, about a twentieth of a 1 : 500 tile on A3
+/// (192.5 x 125 m) - enough for a pit or a service crossing at the edge of
+/// one sheet to be whole on the next, little enough that the corridor is not
+/// drawn twice. The Generate dialog's overlap starts at the same 10.
+pub const ALONG_OVERLAP_M: f64 = 10.0;
+
+/// North-up plan tiles following an alignment (along_sheets).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AlongRequest {
+    pub scale: f64,
+    /// How much of the alignment neighbouring tiles both show, in metres.
+    pub overlap_m: f64,
+    /// The chainage range to cover; the whole alignment when not given.
+    pub from_chainage: Option<f64>,
+    pub to_chainage: Option<f64>,
+    pub paper: SheetTemplate,
+}
+
+impl Default for AlongRequest {
+    fn default() -> Self {
+        Self {
+            scale: 500.0,
+            overlap_m: ALONG_OVERLAP_M,
+            from_chainage: None,
+            to_chainage: None,
+            paper: SheetTemplate::default(),
+        }
+    }
+}
+
+/// One note of an overview's column: a customisation's sheet note, as the
+/// notes view prints it (Viewport::title, text and emphasis).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OverviewNote {
+    pub title: String,
+    pub text: String,
+    pub emphasis: String,
+}
+
+/// The overview of a series (overview_sheet): its notes down the left, a key
+/// plan of its sheets filling the rest.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OverviewRequest {
+    pub series: String,
+    /// Top to bottom; none leaves the whole sheet to the key plan.
+    pub notes: Vec<OverviewNote>,
+    /// The key plan's scale; None: automatic, the round scale that holds the
+    /// series' sheets (round_scale_at_least), worked out when it is drawn.
+    pub scale: Option<f64>,
+    pub paper: SheetTemplate,
 }
 
 #[derive(Clone, Debug)]
@@ -781,6 +839,315 @@ pub fn strip_sheets(
     }
     number_sheets(&mut sheets);
     Ok(sheets)
+}
+
+// The most tiles along_sheets lays out: an overlap a hair less than a tile
+// holds would advance each tile by a hair, and lay out tiles without end.
+const MAXIMUM_ALONG_TILES: usize = 10_000;
+
+/// North-up plan tiles along `alignment` (named `name` in the viewports'
+/// source) from `from_chainage` to `to_chainage` (its ends when not given):
+/// each tile's plan shows the alignment's next stretch - as long a stretch as
+/// fits the tile with a twentieth of its width and height to spare each side
+/// (STRIP_FILL), found by halving, since a longer stretch never fits where a
+/// shorter one does not - and the next starts `overlap_m` back along it, so
+/// neighbouring sheets both show that much of the alignment. A plan is never
+/// turned: north is up on every sheet. Each is centred on its stretch's
+/// middle chainage when the stretch then stays inside it (always on a
+/// straight), else on the middle of the stretch's extent. A match line
+/// crosses the alignment square at the middle of each overlap, leading to
+/// the neighbour. InvalidArgument for a scale that is not positive, an
+/// overlap past what a tile holds, or an empty chainage range.
+pub fn along_sheets(
+    alignment: &SolvedAlignment,
+    name: &str,
+    request: &AlongRequest,
+) -> Result<Vec<Sheet>> {
+    if !(request.scale > 0.0) || !request.scale.is_finite() {
+        return Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "the scale must be positive",
+        ));
+    }
+    let rect = tiling_area(&blank_sheet(&request.paper, String::new()));
+    let tile_w = metres_across(rect.width(), request.scale);
+    let tile_h = metres_across(rect.height(), request.scale);
+    let room_w = tile_w * STRIP_FILL;
+    let room_h = tile_h * STRIP_FILL;
+    let overlap = request.overlap_m;
+    // Any stretch as long as the room's shorter side fits, however it bends,
+    // so an overlap shorter than that always leaves each tile room to move on.
+    if !(overlap >= 0.0) || !(overlap < cpp::min(room_w, room_h)) {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "the overlap must be at least zero and less than a tile holds",
+            format!(
+                "{} m against tiles holding {} x {} m",
+                format_exact_real(overlap),
+                format_exact_real(room_w),
+                format_exact_real(room_h)
+            ),
+        ));
+    }
+    let from = cpp::max(
+        request.from_chainage.unwrap_or(alignment.start_station()),
+        alignment.start_station(),
+    );
+    let to = cpp::min(
+        request.to_chainage.unwrap_or(alignment.end_station()),
+        alignment.end_station(),
+    );
+    if !(to > from) {
+        return Err(make_error(
+            ErrorCode::InvalidArgument,
+            "the chainage range is empty",
+            format!("{} to {}", format_exact_real(from), format_exact_real(to)),
+        ));
+    }
+    // Sampled at a hundredth of the tile's smaller side, as a strip is, so no
+    // bend between samples can leave it unseen; the ends exactly.
+    let spacing = cpp::min(tile_w, tile_h) / 100.0;
+    let extent = |a: f64, b: f64| -> Box2 {
+        let mut extent = Box2::default();
+        // A count past the range of a usize saturates.
+        let samples = ((b - a) / spacing).ceil().max(1.0) as usize;
+        for i in 0..=samples {
+            let station = if i == samples {
+                b
+            } else {
+                a + (b - a) * i as f64 / samples as f64
+            };
+            extent.expand(point_at(alignment, station));
+        }
+        extent
+    };
+    let fits = |a: f64, b: f64| {
+        let e = extent(a, b);
+        e.width() <= room_w + 1e-9 && e.height() <= room_h + 1e-9
+    };
+    // The furthest chainage a tile starting at `a` reaches. Sought within four
+    // tile diagonals of road, which only a stack of hairpins packs into one
+    // tile; a tile that would hold more holds that much.
+    let reach = |a: f64| -> f64 {
+        let mut lo = a;
+        let mut hi = cpp::min(to, a + 4.0 * tile_w.hypot(tile_h));
+        if fits(a, hi) {
+            return hi;
+        }
+        while hi - lo > 1e-7 {
+            let middle = (lo + hi) / 2.0;
+            if fits(a, middle) {
+                lo = middle;
+            } else {
+                hi = middle;
+            }
+        }
+        lo
+    };
+    let mut stretches: Vec<(f64, f64)> = Vec::new();
+    let mut at = from;
+    loop {
+        let end = reach(at);
+        stretches.push((at, end));
+        if to - end <= 1e-6 {
+            break;
+        }
+        if stretches.len() >= MAXIMUM_ALONG_TILES {
+            return Err(make_error(
+                ErrorCode::InvalidArgument,
+                "the overlap leaves the tiles too little to move on by",
+                format!(
+                    "more than {MAXIMUM_ALONG_TILES} tiles at an overlap of {} m",
+                    format_exact_real(overlap)
+                ),
+            ));
+        }
+        at = end - overlap;
+    }
+
+    let centre_of = |a: f64, b: f64| -> Point2 {
+        let middle = point_at(alignment, (a + b) / 2.0);
+        let e = extent(a, b);
+        let inside = e.min.x >= middle.x - room_w / 2.0 - 1e-9
+            && e.max.x <= middle.x + room_w / 2.0 + 1e-9
+            && e.min.y >= middle.y - room_h / 2.0 - 1e-9
+            && e.max.y <= middle.y + room_h / 2.0 + 1e-9;
+        if inside { middle } else { e.center() }
+    };
+    let across = cpp::min(tile_w, tile_h) / 2.0;
+    let id_of = |index: usize| format!("s{}", index + 1);
+    let mut sheets = Vec::new();
+    for (i, &(a, b)) in stretches.iter().enumerate() {
+        let mut sheet = blank_sheet(
+            &request.paper,
+            format!("{name} CH {} TO {}", std_fixed(a, 3), std_fixed(b, 3)),
+        );
+        sheet.id = id_of(i);
+        let mut plan = plan_viewport(rect, request.scale, centre_of(a, b));
+        plan.source.alignment = String::from(name);
+        plan.source.chainage_from = a;
+        plan.source.chainage_to = b;
+        // A match line square across the alignment in the middle of each
+        // stretch shown twice, leading to the sheet that shows it too.
+        let mut match_at = |chainage: f64, neighbour: String| {
+            let left = alignment.point_at_station_offset(chainage, across);
+            let right = alignment.point_at_station_offset(chainage, -across);
+            if let (Some(left), Some(right)) = (left, right) {
+                plan.marks.push(WorldMark {
+                    kind: WorldMarkKind::MatchLine,
+                    points: vec![right, left],
+                    label: format!("MATCH LINE CH {}", std_fixed(chainage, 3)),
+                    sheet: neighbour,
+                });
+            }
+        };
+        if i > 0 {
+            match_at((a + stretches[i - 1].1) / 2.0, id_of(i - 1));
+        }
+        if let Some(&(next, _)) = stretches.get(i + 1) {
+            match_at((next + b) / 2.0, id_of(i + 1));
+        }
+        sheet.viewports.push(plan);
+        sheets.push(sheet);
+    }
+    number_sheets(&mut sheets);
+    Ok(sheets)
+}
+
+// The width of an overview's column of notes on A3: about a third of the
+// tiling area's 385 mm, as the owner's overview sheets set it, leaving the
+// key plan two thirds. On smaller paper it is at most two fifths.
+const OVERVIEW_NOTES_WIDTH_MM: f64 = 120.0;
+// An average letter's advance over its capitals' height, for Arial set at the
+// painter's 0.9 width: about 0.63 for mixed text and 0.84 for capitals
+// (Arial's lower case averages half an em, its capitals two thirds, against
+// capitals 0.716 of an em). The middle of the two; an estimate only - the
+// painter sets what does not fit smaller (NOTE_SMALLEST_CAP_MM).
+const NOTE_LETTER_WIDTH: f64 = 0.75;
+
+// The height a note needs in a column `width` millimetres wide, as the
+// painter sets it: under its heading or from its margin, a line per wrap of
+// each paragraph at NOTE_LETTER_WIDTH, then the margin below; a boxed note's
+// larger text inside its frame.
+fn note_height_mm(note: &OverviewNote, width: f64) -> f64 {
+    let look = note_look(&note.emphasis);
+    let boxed = look.frame.is_some();
+    let cap = if boxed {
+        NOTE_BOXED_CAP_MM
+    } else {
+        NOTE_TEXT_CAP_MM
+    };
+    let usable = cpp::max(width - 2.0 * NOTE_MARGIN_MM, cap);
+    let per_line = cpp::max((usable / (NOTE_LETTER_WIDTH * cap)).floor(), 1.0);
+    let mut lines = 0.0;
+    // A legend box's title is its first line, inside the frame.
+    if boxed && !note.title.is_empty() {
+        lines += 1.0;
+    }
+    for paragraph in note.text.split('\n') {
+        let letters = paragraph.chars().count() as f64;
+        lines += cpp::max((letters / per_line).ceil(), 1.0);
+    }
+    let headed = !note_heading(&note.title, &note.emphasis).is_empty();
+    let top = if headed && !boxed {
+        NOTE_HEADED_TOP_MM
+    } else {
+        NOTE_MARGIN_MM
+    };
+    let body = lines * NOTE_LINE_PITCH * cap;
+    if boxed {
+        // The frame's inset and the margin inside it, above and below.
+        return body + 4.0 * NOTE_MARGIN_MM;
+    }
+    top + body + NOTE_MARGIN_MM
+}
+
+/// The overview of `series`: one sheet, of that series, named "<SERIES>
+/// OVERVIEW", with its notes stacked down a column on the left (120 mm on
+/// A3, at most two fifths of the tiling area) - each as tall as its words
+/// need, top to bottom, the last at the column's foot as a plan's notes
+/// stand, all shrunk alike when together they need more than the column -
+/// and a key plan of the series filling the rest: thin dashed outlines of
+/// its plan sheets only, each "Sheet N" as the set numbers it, at
+/// `request.scale` or, automatic, at the round scale that holds them
+/// (Viewport::series, round_scale_at_least), with a north arrow and a scale
+/// bar. InvalidArgument for no series and for a scale that is not positive.
+pub fn overview_sheet(request: &OverviewRequest) -> Result<Sheet> {
+    if request.series.is_empty() {
+        return Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "an overview is of a series: give series=",
+        ));
+    }
+    if let Some(scale) = request.scale
+        && (!(scale > 0.0) || !scale.is_finite())
+    {
+        return Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "the scale must be positive",
+        ));
+    }
+    let mut sheet = blank_sheet(
+        &request.paper,
+        format!("{} OVERVIEW", request.series.to_uppercase()),
+    );
+    sheet.series = request.series.clone();
+    let area = tiling_area(&sheet);
+    let gutter = TILING_GUTTER_MM;
+    let mut key_rect = area;
+    let mut notes = Vec::new();
+    if !request.notes.is_empty() {
+        let column = cpp::min(OVERVIEW_NOTES_WIDTH_MM, 0.4 * area.width());
+        key_rect.min.x = area.min.x + column + gutter;
+        let heights: Vec<f64> = request
+            .notes
+            .iter()
+            .map(|note| note_height_mm(note, column))
+            .collect();
+        let room = area.height() - gutter * (heights.len() - 1) as f64;
+        let needed: f64 = heights.iter().sum();
+        let squeeze = if needed > room { room / needed } else { 1.0 };
+        let mut top = area.max.y;
+        let last = request.notes.len() - 1;
+        for (i, note) in request.notes.iter().enumerate() {
+            let height = heights[i] * squeeze;
+            let top_of = if i == last && i > 0 {
+                area.min.y + height
+            } else {
+                top
+            };
+            notes.push(Viewport {
+                kind: ViewportKind::Notes,
+                rect: Box2::new(
+                    Point2::new(area.min.x, top_of - height),
+                    Point2::new(area.min.x + column, top_of),
+                ),
+                title: note.title.clone(),
+                text: note.text.clone(),
+                emphasis: note.emphasis.clone(),
+                ..Viewport::default()
+            });
+            top = top_of - height - gutter;
+        }
+    }
+    let mut key = Viewport {
+        kind: ViewportKind::KeyPlan,
+        rect: key_rect,
+        auto_scale: request.scale.is_none(),
+        auto_centre: true,
+        north_arrow: true,
+        scale_bar: true,
+        series: request.series.clone(),
+        ..Viewport::default()
+    };
+    if let Some(scale) = request.scale {
+        key.scale = scale;
+    }
+    sheet.viewports.push(key);
+    sheet.viewports.append(&mut notes);
+    let mut sheets = vec![sheet];
+    number_sheets(&mut sheets);
+    Ok(sheets.remove(0))
 }
 
 // A cross section's chainage, and its ground's levels when it was sampled.

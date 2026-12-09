@@ -45,7 +45,7 @@ pub use annotation::{
 pub use colour_names::{ColourTable, ColourTableEntry};
 pub use customisation::{
     Customisation, CustomisationAutomation, CustomisationBase, CustomisationPlotFrame,
-    CustomisationSourceNote, CustomisationWriteOptions,
+    CustomisationSheetNote, CustomisationSourceNote, CustomisationWriteOptions,
 };
 pub use entity::{
     AnchorPoint, AnchorRef, ArrowHead, CalloutShape, Color, DimensionGeometry, DimensionKind,

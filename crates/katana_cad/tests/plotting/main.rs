@@ -3,6 +3,7 @@
 //! ```text
 //! frame               tests/cad/plotting/test_frame.cpp
 //! customisation_frames  (Rust only) the frames a customisation offers
+//! north_arrow         (Rust only) the north arrow's styles and the MGA words
 //! sheet_fields        tests/cad/plotting/test_sheet_fields.cpp
 //! layout              tests/cad/plotting/test_layout.cpp
 //! page_setup          tests/cad/plotting/test_page_setup.cpp
@@ -34,6 +35,7 @@ mod customisation_frames;
 mod frame;
 mod generators;
 mod layout;
+mod north_arrow;
 mod page_setup;
 mod plan_grid;
 mod section_annotation;

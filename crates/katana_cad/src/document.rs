@@ -82,8 +82,9 @@ use katana_core::text_encoding::utf8_or_windows1252;
 use katana_core::{Error, ErrorCode, Result, Status};
 use katana_entity::tables::DEFAULT_LAYER_NAME;
 use katana_entity::{
-    ChangeEvent, ChangeKind, ColourTable, Customisation, CustomisationAutomation, EntityId,
-    LineStyle, LineworkCodes, Model, StyleLibrary, SurveyMap, validate,
+    ChangeEvent, ChangeKind, ColourTable, Customisation, CustomisationAutomation,
+    CustomisationSheetNote, EntityId, LineStyle, LineworkCodes, Model, StyleLibrary, SurveyMap,
+    validate,
 };
 use katana_geometry::{SpatialEntry, SpatialIndex};
 use katana_storage::{
@@ -954,6 +955,8 @@ impl Document {
             linework,
             automation,
             plot_frames,
+            label_styles,
+            sheet_notes,
             library,
             map,
         } = customisation;
@@ -981,6 +984,13 @@ impl Document {
         // whole session, so a customisation that offers none leaves no frame of
         // the one before it on offer.
         session.plot_frames = plot_frames;
+        // Likewise the label styles and the notes it offers. The label styles
+        // are only OFFERED here: what the drawing takes of them is
+        // add_customisation_label_styles's, which a front end runs after an
+        // install (customisation_verbs, start_customisation), since adding
+        // them edits the drawing and an install is session data.
+        session.label_styles = label_styles;
+        session.sheet_notes = sheet_notes;
         session.sources = sources;
         if session.sources.is_empty() {
             // A customisation that lists none is its own one source. Its notice
@@ -1026,6 +1036,8 @@ impl Document {
             linework: Some(session.linework.clone()),
             automation: Some(session.automation),
             plot_frames: session.plot_frames.clone(),
+            label_styles: session.label_styles.clone(),
+            sheet_notes: session.sheet_notes.clone(),
             library: self.state.library.clone(),
             map: self.state.survey_map.clone(),
         }
@@ -1073,6 +1085,21 @@ impl Document {
             return;
         }
         state.customisation.automation = automation;
+        state.customisation.origin = CustomisationOrigin::Edited;
+        state.customisation.kept = false;
+        state.customisation_generation += 1;
+        self.notify_parts(DocumentChange::CUSTOMISATION);
+    }
+
+    /// The sheet notes the session offers (CustomisationState::sheet_notes),
+    /// as an edit of the session: what GENERATE overview stacks by name. An
+    /// install takes the customisation's own.
+    pub fn set_sheet_notes(&mut self, notes: Vec<CustomisationSheetNote>) {
+        let state = &mut self.state;
+        if notes == state.customisation.sheet_notes {
+            return;
+        }
+        state.customisation.sheet_notes = notes;
         state.customisation.origin = CustomisationOrigin::Edited;
         state.customisation.kept = false;
         state.customisation_generation += 1;
@@ -1666,6 +1693,11 @@ impl Document {
                     0
                 },
         );
+        // A new drawing starts as the session's first did: with the label
+        // styles its customisation offers, and nothing to undo for them. It
+        // cannot be refused - the table is empty and the styles passed the
+        // install's checks.
+        let _ = self.add_customisation_label_styles();
     }
 
     pub fn open(&mut self, project_directory: &Path) -> Status {

@@ -332,6 +332,38 @@ mod subsurface_utility_csv {
     }
 
     #[test]
+    fn each_kind_of_service_has_its_as5488_asset_type_name_and_the_name_reads_back() {
+        // AS 5488.2 Table A.4's ten asset type names, by hand: recycled water
+        // is a water service and "other" a kind the table does not list.
+        let expected = [
+            (UtilityType::Unknown, "Not Specified", UtilityType::Unknown),
+            (UtilityType::Electricity, "Electricity", UtilityType::Electricity),
+            (
+                UtilityType::Telecommunications,
+                "Communication",
+                UtilityType::Telecommunications,
+            ),
+            (UtilityType::Gas, "Gas", UtilityType::Gas),
+            (UtilityType::Water, "Water", UtilityType::Water),
+            (UtilityType::RecycledWater, "Water", UtilityType::Water),
+            (UtilityType::FireService, "Fire Service", UtilityType::FireService),
+            (UtilityType::Sewer, "Sewer", UtilityType::Sewer),
+            (UtilityType::Stormwater, "Drainage", UtilityType::Stormwater),
+            (UtilityType::Fuel, "Petroleum", UtilityType::Fuel),
+            (
+                UtilityType::IntelligentTransport,
+                "ITS",
+                UtilityType::IntelligentTransport,
+            ),
+            (UtilityType::Other, "Not Specified", UtilityType::Unknown),
+        ];
+        for (kind, name, read_back) in expected {
+            assert_eq!(utility_asset_type_name(kind), name, "{kind:?}");
+            assert_eq!(parse_utility_type(name), Some(read_back), "{name}");
+        }
+    }
+
+    #[test]
     fn a_services_schema_attributes_must_agree_across_its_rows() {
         let lines = parse_utility_csv(
             "point,easting,northing,method,AssetIdentifier,AssetFeature\n\

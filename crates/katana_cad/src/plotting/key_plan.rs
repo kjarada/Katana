@@ -20,7 +20,7 @@ use katana_geometry::{Box2, Point2};
 use katana_math::cpp;
 
 use crate::layer_overrides::LayerOverrides;
-use crate::plot::sheet_scale_at_least;
+use crate::plot::{round_scale_at_least, sheet_scale_at_least};
 use crate::plotting::plan_grid::{PlanPlacement, plan_footprint, stored_placement};
 use crate::plotting::sheet_set::{SheetSet, Viewport, ViewportKind, format_sheet_number};
 use crate::selection::drawn_extent;
@@ -135,17 +135,33 @@ pub fn printed_sheet_number(set: &SheetSet, index: usize) -> String {
 /// automatic viewport's scale and centre; without it, and for a fixed
 /// viewport, the stored ones are used. A viewport whose scale is not positive
 /// and finite is left out.
-#[allow(
-    clippy::needless_range_loop,
-    reason = "Each outline of a sheet is compared with every other by position, as the C++ does."
-)]
 pub fn key_plan_outlines(
     set: &SheetSet,
     sheet_index: usize,
     place: Option<PlanPlacer<'_>>,
 ) -> Vec<KeyPlanOutline> {
+    key_plan_outlines_in(set, sheet_index, "", place)
+}
+
+/// The outlines a key plan of `series` draws: key_plan_outlines of the sheets
+/// whose Sheet::series is `series` only, numbered still as the whole set
+/// numbers them (sheet 35 of 66). An empty `series` is every sheet. What a
+/// key plan viewport draws is this with its own Viewport::series.
+#[allow(
+    clippy::needless_range_loop,
+    reason = "Each outline of a sheet is compared with every other by position, as the C++ does."
+)]
+pub fn key_plan_outlines_in(
+    set: &SheetSet,
+    sheet_index: usize,
+    series: &str,
+    place: Option<PlanPlacer<'_>>,
+) -> Vec<KeyPlanOutline> {
     let mut outlines: Vec<KeyPlanOutline> = Vec::new();
     for (i, sheet) in set.sheets.iter().enumerate() {
+        if !series.is_empty() && sheet.series != series {
+            continue;
+        }
         let number = printed_sheet_number(set, i);
         let first = outlines.len();
         for viewport in &sheet.viewports {
@@ -190,11 +206,30 @@ pub fn key_plan_outlines(
     outlines
 }
 
+/// What a key plan writes in an outline: the number alone, or on a key plan
+/// of a series (an overview's) "Sheet 12", as a reader finds the sheet to
+/// turn to.
+pub fn outline_caption(key_plan: &Viewport, outline: &KeyPlanOutline) -> String {
+    if key_plan.series.is_empty() || outline.label.is_empty() {
+        return outline.label.clone();
+    }
+    format!("Sheet {}", outline.label)
+}
+
+/// Whether an automatic scale of `viewport` is a round one a person reads
+/// (round_scale_at_least) rather than a step of the ladder: a key plan of a
+/// series, which an overview is - its scale is read off the title block,
+/// not measured from.
+pub fn reads_round_scale(viewport: &Viewport) -> bool {
+    viewport.kind == ViewportKind::KeyPlan && !viewport.series.is_empty()
+}
+
 /// Where an automatic plan viewport goes to show `points`, by the rule the
 /// painter applies to every automatic plan: auto_centre centres their extent
 /// as the viewport is turned; auto_scale takes the largest scale of
-/// SHEET_SCALES at which they fit with 4% to spare. What is not automatic is
-/// kept, and so is everything when there are no points.
+/// SHEET_SCALES at which they fit with 4% to spare (of the round scales,
+/// round_scale_at_least, for a key plan of a series). What is not automatic
+/// is kept, and so is everything when there are no points.
 pub fn fit_plan_placement(viewport: &Viewport, points: &[Point2]) -> PlanPlacement {
     let mut at = stored_placement(viewport);
     if points.is_empty() || viewport.rect.empty() {
@@ -220,8 +255,13 @@ pub fn fit_plan_placement(viewport: &Viewport, points: &[Point2]) -> PlanPlaceme
             2.0 * half_w * 1000.0 / viewport.rect.width(),
             2.0 * half_h * 1000.0 / viewport.rect.height(),
         ) * 1.04;
+        let fitted = if reads_round_scale(viewport) {
+            round_scale_at_least(needed)
+        } else {
+            sheet_scale_at_least(needed)
+        };
         if needed > 0.0
-            && let Ok(scale) = sheet_scale_at_least(needed)
+            && let Ok(scale) = fitted
         {
             at.scale = scale;
         }
@@ -311,9 +351,9 @@ pub fn place_plan(model: &Model, viewport: &Viewport) -> PlanPlacement {
 }
 
 /// The same for a viewport on sheet `sheet_index` of `set`: an automatic key
-/// plan is fitted to every outline (key_plan_outlines, each automatic plan
-/// placed by place_plan), or to the drawing when there is none (fit_key_plan).
-/// Any other viewport is placed as above.
+/// plan is fitted to every outline it draws (key_plan_outlines_in its
+/// series, each automatic plan placed by place_plan), or to the drawing when
+/// there is none (fit_key_plan). Any other viewport is placed as above.
 pub fn place_plan_on_sheet(
     model: &Model,
     set: &SheetSet,
@@ -327,7 +367,7 @@ pub fn place_plan_on_sheet(
         return place_plan(model, viewport);
     }
     let placer = model_placer(model);
-    let outlines = key_plan_outlines(set, sheet_index, Some(&placer));
+    let outlines = key_plan_outlines_in(set, sheet_index, &viewport.series, Some(&placer));
     // The drawing is only the fallback for a set with no plan to frame.
     let drawing = if outlines.is_empty() {
         drawing_extent(model, &viewport.hidden_layers)

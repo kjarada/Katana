@@ -71,6 +71,10 @@ pub mod keys {
     pub const LINE: &str = "utility.line";
     /// utility_type_word.
     pub const TYPE: &str = "utility.type";
+    /// The type's AS 5488.2 Table A.4 asset type name ("Electricity",
+    /// "Communication", "Drainage" ...; utility_asset_type_name), for a label
+    /// to say. Derived from TYPE, so always there with it; never read back.
+    pub const ASSET_TYPE: &str = "utility.asset_type";
     /// The level the evidence supports: the run's level on a polyline, the
     /// vertex's own on a point. "QL-A" .. "QL-D".
     pub const QUALITY_LEVEL: &str = "utility.quality_level";
@@ -95,6 +99,18 @@ pub mod keys {
     pub const FROM: &str = "utility.from";
     /// And its last.
     pub const TO: &str = "utility.to";
+    /// The least and the greatest recorded depth (DEPTH, metres) of the run's
+    /// vertices, and how many of them have one (an integer) - what a plan's
+    /// label states as "DEPTH RANGE 0.5m-0.7m" or "APPROX. DEPTH 0.7m". Only
+    /// a depth as recorded counts: a vertex with a level and no depth has a
+    /// depth below its surface only as the grading computes it (COVER, on
+    /// that point), from a surface that may be another survey's, and a label
+    /// that mixed the two would state as found what was worked out. On a
+    /// point, its own depth (min = max, count 1), so one label template reads
+    /// a point as it reads a run. All three absent when no vertex has a depth.
+    pub const DEPTH_MIN: &str = "utility.depth_min";
+    pub const DEPTH_MAX: &str = "utility.depth_max";
+    pub const DEPTHS: &str = "utility.depths";
     // On a point: the vertex. A point carries the whole schedule row it was
     // drawn from - its line's attributes above as well as its own below - so
     // the points alone are the schedule, and the drawing can be graded,
@@ -372,6 +388,10 @@ fn line_properties(line: &UtilityLine) -> PropertyMap {
         String::from(keys::TYPE),
         text(utility_type_word(attributes.r#type)),
     );
+    properties.insert(
+        String::from(keys::ASSET_TYPE),
+        text(sub::utility_asset_type_name(attributes.r#type)),
+    );
     set_text(&mut properties, keys::OWNER, &attributes.owner);
     set_text(&mut properties, keys::MATERIAL, &attributes.material);
     if attributes.diameter > 0.0 {
@@ -401,6 +421,24 @@ fn line_properties(line: &UtilityLine) -> PropertyMap {
     set_fields(&mut properties, &attributes.fields, keys::FIELD_PREFIX);
     set_fields(&mut properties, &attributes.recorded, keys::RECORDED_PREFIX);
     properties
+}
+
+// keys::DEPTH_MIN, DEPTH_MAX and DEPTHS over `vertices`' recorded depths;
+// nothing when none has one. A recorded depth is finite (the schedule reader
+// and the drawing's reader refuse any other), so min and max are numbers.
+fn set_depths(properties: &mut PropertyMap, vertices: &[UtilityVertex]) {
+    let depths: Vec<f64> = vertices.iter().filter_map(|vertex| vertex.depth).collect();
+    let Some(&first) = depths.first() else {
+        return;
+    };
+    let least = depths.iter().copied().fold(first, f64::min);
+    let greatest = depths.iter().copied().fold(first, f64::max);
+    properties.insert(String::from(keys::DEPTH_MIN), PropertyValue::Real(least));
+    properties.insert(String::from(keys::DEPTH_MAX), PropertyValue::Real(greatest));
+    properties.insert(
+        String::from(keys::DEPTHS),
+        PropertyValue::Integer(depths.len() as i64),
+    );
 }
 
 // Each distinct reason once, in the order the segments give them: a run of
@@ -441,6 +479,7 @@ fn vertex_point(
     );
     set_real(&mut properties, keys::LEVEL, vertex.level);
     set_real(&mut properties, keys::DEPTH, vertex.depth);
+    set_depths(&mut properties, std::slice::from_ref(vertex));
     set_real(
         &mut properties,
         keys::HORIZONTAL_UNCERTAINTY,
@@ -646,11 +685,8 @@ pub fn draw_utilities(
                 length += segments[last].length;
             }
             let level = segments[first].level;
-            let vertices: Vec<Point2> = line.vertices
-                [segments[first].from..=segments[last].from + 1]
-                .iter()
-                .map(plan_point)
-                .collect();
+            let run = &line.vertices[segments[first].from..=segments[last].from + 1];
+            let vertices: Vec<Point2> = run.iter().map(plan_point).collect();
             let geometry = Geometry::Polyline(Polyline2::new(vertices, false));
             // A run with no plan length to the model's tolerance - two records
             // at one place, or a rounding error apart - has nothing to draw.
@@ -688,6 +724,7 @@ pub fn draw_utilities(
                     keys::TO,
                     &line.vertices[segments[last].from + 1].id,
                 );
+                set_depths(&mut properties, run);
                 drawing.entities.push(Entity {
                     geometry,
                     layer,

@@ -8,7 +8,8 @@
 //!                  NEW (the first label kind whose check takes the template) or LABELSTYLE SET,
 //!                  Delete LABELSTYLE DELETE
 //! Template         the template, with buttons that add the pieces of an expression
-//!                  (template_expression.rs): a calculated field {=, + - x / ( ), & to join, a
+//!                  (template_expression.rs): a calculated field {=, + - x / ( ), if( and
+//!                  first( with a comma, & to join, a
 //!                  blank as text, a format and the field's end, a new line
 //! Attributes       every value a template can name across the entities taken (cad's
 //!                  data_values: how many have it, the first one's), double-clicked into the
@@ -80,7 +81,7 @@ const FORMATS: [(&str, &str); 7] = [
 
 /// The builder's buttons: object name, what it says, its tooltip, and what it adds to the end of
 /// the template.
-const PIECES: [(&str, &str, &str, &str); 10] = [
+const PIECES: [(&str, &str, &str, &str); 13] = [
     (
         "leaderTemplateCalculate",
         "Calculate {=",
@@ -93,6 +94,26 @@ const PIECES: [(&str, &str, &str, &str); 10] = [
     ("leaderTemplateDivide", "/", "Divide", " / "),
     ("leaderTemplateBracketOpen", "(", "Open a bracket", "("),
     ("leaderTemplateBracketClose", ")", "Close a bracket", ")"),
+    (
+        "leaderTemplateIf",
+        "if(",
+        "Choose between two values: if(test, then, else), the test a comparison \
+         (= <> < > <= >=)",
+        "if(",
+    ),
+    (
+        "leaderTemplateFirst",
+        "first(",
+        "The first of its values the entity has: first(prop.a, 'none') falls back rather \
+         than drop the line",
+        "first(",
+    ),
+    (
+        "leaderTemplateComma",
+        ", next",
+        "Separate a function's values",
+        ", ",
+    ),
     (
         "leaderTemplateJoin",
         "& join",
@@ -530,8 +551,9 @@ impl TemplateTab {
                         )
                         .on_hover_text(
                             "{prop.size} reads an attribute; {=prop.invert - prop.depth:.3f} \
-                             works one out; & joins as text. Double-click an attribute below to \
-                             put it in.",
+                             works one out; & joins as text; if(test, then, else) picks and \
+                             first(a, b) falls back when a is not there. Double-click an \
+                             attribute below to put it in.",
                         )
                         .changed();
                     });

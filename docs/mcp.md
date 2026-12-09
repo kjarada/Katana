@@ -358,7 +358,7 @@ runs.
 
 | In | Out |
 |---|---|
-| `{part: "summary"}` | cad's report as one object, with no `part` or `total` beside its members: `name`, `origin`, `kept`, `description`, `notice`, `basedOn`, `builtIn`, `builtIns`, `sources` (each with its notice), `counts`, `automation`, `linework`, `colours`, `problems` (counted), `coverage`, `missing`, `start` - what `CUSTOMISE JSON` prints (`docs/customisation.md`, "The replies") |
+| `{part: "summary"}` | cad's report as one object, with no `part` or `total` beside its members: `name`, `origin`, `kept`, `description`, `notice`, `basedOn`, `builtIn`, `builtIns`, `sources` (each with its notice), `counts`, `automation`, `linework`, `colours`, `labelStyles`, `sheetNotes`, `problems` (counted), `coverage`, `missing`, `start` - what `CUSTOMISE JSON` prints (`docs/customisation.md`, "The replies") |
 | `{part: "codes", filter?, offset?, limit?}` | `{part, total, offset, limit, codes: [{index, key, sets, ...}]}`: one object a survey code rule |
 | `{part: "definitions", filter?, offset?, limit?}` | `{part, total, offset, limit, definitions: [{name, kind, group, units, atVertices, from}]}` |
 | `{part: "definitions", name}` | the same with the ONE definition of that name, whole: those six members and everything else its file holds, `strokes` included |
@@ -374,6 +374,19 @@ runs.
   JSON` would then give three different objects for one report, and a member
   cad adds later could meet one of the tool's own under the same name. A
   caller knows which part it asked for.
+- **`labelStyles` and `sheetNotes` say what the customisation offers a plan**
+  (`docs/customisation.md`, "Label styles and sheet notes"):
+  `[{name, kind}]` and `[{name, title, emphasis, lines}]`, in its order. The
+  styles are used by name once they are in the drawing
+  (`LEADER ... labelstyle=<name>`), and an install puts there each the
+  drawing lacks; a
+  note's words are a line away, `CUSTOMISE NOTE <name>` through
+  `katana_run_commands`, a record a line of its text (`line text=...`), and
+  `CUSTOMISE NOTES` lists them as records. The summary names them and does
+  not hold the text: a note of the AS 5488 classification is seventeen
+  paragraphs, and a summary is read whole at every call.
+  `mcp_server::the_summary_names_the_label_styles_and_notes_and_a_line_reads_a_note`
+  holds it.
 - **`builtIns` lists the built-in customisations the program has**, so that an
   agent can see what `CUSTOMISE BUILTIN <name>` would choose from:
   `[{name, description, source, default, active, definitions, codes, rules}]`,
@@ -1255,4 +1268,9 @@ anything else with the JSON-RPC error the specification names.
   reaches Claude with no change here. The sheets have their verbs
   (`docs/plotting.md`, "Sheets on the command line"), so an agent lays out,
   saves, loads and appends sheet sets through `katana_run_commands` with the
-  lines the Sheets editor's dialogs and Sheet Set menu run.
+  lines the Sheets editor's dialogs and Sheet Set menu run - a set of several
+  series too: north-up tiles along an alignment in a series
+  (`GENERATE along series=utilities hidden=drainage`) and each series'
+  overview before it (`GENERATE overview series=utilities`), whose reply
+  gives the round scale its key plan comes to (`docs/plotting.md`, "Series
+  and their overviews").

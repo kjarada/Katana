@@ -133,6 +133,30 @@ pub fn parse_utility_type(text: &str) -> Option<UtilityType> {
     look_up(&NAMES, text)
 }
 
+/// The asset type name of AS 5488.2 Table A.4 a kind of service is listed
+/// under - the inverse of parse_utility_type's reading of those names, and
+/// what a plan's label says ("Endeavour Energy - Electricity"). The table has
+/// ten names and Katana twelve kinds, so two pairs share one: recycled water
+/// is "Water" (the table lists no recycled water asset type; it is a water
+/// service, told apart by its colour and its owner), and a kind stated but
+/// not listed ("other") is "Not Specified", as an unknown one is - the table
+/// has no name for it, and a name invented here would be read back as no
+/// kind at all.
+pub fn utility_asset_type_name(r#type: UtilityType) -> &'static str {
+    match r#type {
+        UtilityType::Telecommunications => "Communication",
+        UtilityType::Stormwater => "Drainage",
+        UtilityType::Electricity => "Electricity",
+        UtilityType::FireService => "Fire Service",
+        UtilityType::Gas => "Gas",
+        UtilityType::IntelligentTransport => "ITS",
+        UtilityType::Fuel => "Petroleum",
+        UtilityType::Sewer => "Sewer",
+        UtilityType::Water | UtilityType::RecycledWater => "Water",
+        UtilityType::Unknown | UtilityType::Other => "Not Specified",
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UtilityStatus {
     #[default]

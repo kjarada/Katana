@@ -18,7 +18,8 @@
 //!
 //! Written for the Rust, with no C++ twin: `global_modify_layers`, what a scope and a filter
 //! take against the rule written out entity by entity (docs/performance.md, "Global Modify's
-//! layers").
+//! layers"); and `customisation_sheets`, the label styles and sheet notes a customisation offers
+//! (docs/customisation.md, "Label styles and sheet notes").
 
 #![allow(
     clippy::module_inception,
@@ -29,6 +30,7 @@
 mod customisation_support;
 mod verbs_support;
 
+mod customisation_sheets;
 mod customisation_verbs;
 mod definition_edit;
 mod document_status;

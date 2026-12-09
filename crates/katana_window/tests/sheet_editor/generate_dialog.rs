@@ -45,6 +45,11 @@ mod generate_dialog {
     /// The same drawing laid out from the typed line, in a document of its own, given what the
     /// window gives its command line.
     fn typed(line: &str) -> SheetSet {
+        typed_lines(&[line])
+    }
+
+    /// The same drawing laid out from the typed lines, one after another.
+    fn typed_lines(lines: &[&str]) -> SheetSet {
         let mut twin = Document::new(None);
         road_and_site(&mut twin);
         let mut interpreter = CommandInterpreter::new();
@@ -52,8 +57,10 @@ mod generate_dialog {
         interpreter.set_sheet_context(Some(Box::new(move |document: &Document| {
             sheet_verb_context_for(document, &provider)
         })));
-        if let Err(error) = interpreter.run(&mut twin, line) {
-            panic!("{line}\n  -> {}", error.describe());
+        for line in lines {
+            if let Err(error) = interpreter.run(&mut twin, line) {
+                panic!("{line}\n  -> {}", error.describe());
+            }
         }
         SheetSet::clone(&twin.sheet_set())
     }
@@ -191,6 +198,9 @@ mod generate_dialog {
             "sheetGenerateModel3d",
             "sheetGenerateLegend",
             "sheetGenerateRotate",
+            "sheetGenerateSeries",
+            "sheetGenerateHidden",
+            "sheetGenerateNotes",
             "sheetGenerateReplace",
             "sheetGenerateLine",
             "sheetGenerateProblem",
@@ -450,6 +460,91 @@ mod generate_dialog {
         press(&mut shown, "sheetGenerateEvery");
         assert!(!enabled(&shown, "sheetGenerateRotate"));
         press(&mut shown, "sheetGenerateCancel");
+    }
+
+    #[test]
+    fn north_up_tiles_along_the_road_in_a_series_are_the_typed_lines_tiles() {
+        expect_same_as_typed(
+            |shown| {
+                choose(shown, "sheetGenerateLayout", "Plan tiles along an alignment, north up");
+                // Tiles follow an alignment; the first is chosen for them.
+                assert_eq!(
+                    shown.control("sheetGenerateAlignment").expect("the alignment").value,
+                    "ROAD"
+                );
+                // They are cut at a fixed scale: on Auto there is nothing to run.
+                assert!(!can_generate(shown));
+                assert_eq!(
+                    problem(shown),
+                    "plan tiles along an alignment are cut at a fixed scale: choose one"
+                );
+                choose(shown, "sheetGenerateScale", "1:500");
+                assert!(enabled(shown, "sheetGenerateFrom"));
+                assert!(enabled(shown, "sheetGenerateOverlap"));
+                assert!(!enabled(shown, "sheetGenerateKeyPlan"));
+                assert!(!enabled(shown, "sheetGenerateNotes"));
+                fill(shown, "sheetGenerateOverlap", "15");
+                fill(shown, "sheetGenerateFrom", "100");
+                fill(shown, "sheetGenerateTo", "900");
+                fill(shown, "sheetGenerateSeries", "utilities");
+                fill(shown, "sheetGenerateHidden", " drainage, services/storm ,");
+            },
+            "GENERATE along paper=A3 landscape frame=on alignment=\"ROAD\" scale=500 overlap=15 \
+             from=100 to=900 series=\"utilities\" hidden=\"drainage,services/storm\"",
+        );
+    }
+
+    #[test]
+    fn an_overview_goes_before_its_series_and_is_the_typed_lines_overview() {
+        let mut shown = shown();
+        // A fitted sheet of no series, then the road's tiles in the utilities series.
+        open(&mut shown);
+        generate(&mut shown);
+        open(&mut shown);
+        choose(&mut shown, "sheetGenerateLayout", "Plan tiles along an alignment, north up");
+        choose(&mut shown, "sheetGenerateScale", "1:500");
+        fill(&mut shown, "sheetGenerateSeries", "utilities");
+        let tiles = line(&shown);
+        generate(&mut shown);
+        assert_eq!(shown.errors(), 0);
+        let before = shown.sheet_set().sheets.len();
+
+        open(&mut shown);
+        choose(&mut shown, "sheetGenerateLayout", "Overview of a series: its notes and key plan");
+        // An overview is of a series, and goes in front of it: it replaces nothing.
+        assert!(!can_generate(&shown));
+        assert_eq!(problem(&shown), "an overview is of a series: name it in Series");
+        assert!(!enabled(&shown, "sheetGenerateReplace"));
+        assert!(!enabled(&shown, "sheetGenerateAlignment"));
+        assert!(enabled(&shown, "sheetGenerateNotes"));
+        fill(&mut shown, "sheetGenerateSeries", "utilities");
+        fill(&mut shown, "sheetGenerateNotes", "none");
+        fill(&mut shown, "sheetGenerateHidden", "drainage");
+        let overview = line(&shown);
+        assert_eq!(
+            overview,
+            "GENERATE overview paper=A3 landscape frame=on series=\"utilities\" scale=auto \
+             notes=\"none\" hidden=\"drainage\""
+        );
+        let steps = shown.steps();
+        generate(&mut shown);
+        assert_eq!(shown.errors(), 0);
+        assert_eq!(shown.steps(), steps + 1);
+        let set = shown.sheet_set();
+        assert_eq!(set.sheets.len(), before + 1);
+        // Sheet 2, ahead of the tiles that were sheets 2 onwards.
+        assert_eq!(set.sheets[1].name, "UTILITIES OVERVIEW");
+        assert_eq!(set.sheets[1].series, "utilities");
+        assert_eq!(set.sheets[2].series, "utilities");
+        assert!(set.sheets[0].series.is_empty());
+        assert_eq!(
+            set,
+            typed_lines(&[
+                "GENERATE fit paper=A3 landscape frame=on scale=auto model3d=off legend=on",
+                tiles.as_str(),
+                overview.as_str(),
+            ])
+        );
     }
 
     #[test]

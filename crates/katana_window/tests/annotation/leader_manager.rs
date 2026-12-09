@@ -1538,6 +1538,48 @@ mod leader_manager {
         assert_eq!(bench.steps(), before);
         assert!(saved(&bench).is_some());
     }
+
+    #[test]
+    fn the_template_tab_builds_a_fallback_so_an_entity_lacking_the_attribute_still_says_something()
+    {
+        let mut host = interpreter_host();
+        let a = run(&mut host, "POINT 0,0");
+        run(&mut host, &format!("SELECT {a}"));
+        run(&mut host, "PROP SET depth 1.75");
+        // b has an attribute, but no depth.
+        let b = run(&mut host, "POINT 10,0");
+        run(&mut host, &format!("SELECT {b}"));
+        run(&mut host, "PROP SET invert 9.5");
+        run(&mut host, &format!("SELECT {a} {b}"));
+        let mut bench = manager(host);
+        bench.dialog.show_tab(Tab::Template);
+        bench.draw();
+
+        // The buttons open the calculation and the fallback, the depth double-clicked in as a
+        // bare name, a comma before the next value.
+        bench.fill("leaderTemplateText", "D ");
+        bench.press("leaderTemplateCalculate");
+        bench.press("leaderTemplateFirst");
+        bench
+            .dialog
+            .insert_template_value(bench.host.document(), "prop.depth");
+        bench.draw();
+        bench.press("leaderTemplateComma");
+        assert_eq!(bench.value("leaderTemplateText"), "D {=first(prop.depth, ");
+
+        // The fallback typed and the field closed: a reads its depth (a number's own three
+        // decimals), b the fallback, where without first its one line would be dropped.
+        bench.fill("leaderTemplateText", "D {=first(prop.depth, 'none')}");
+        bench.draw();
+        assert_eq!(
+            bench.row("leaderTemplatePreview", 0),
+            vec![format!("Point {a}"), String::from("D 1.750")]
+        );
+        assert_eq!(
+            bench.row("leaderTemplatePreview", 1),
+            vec![format!("Point {b}"), String::from("D none")]
+        );
+    }
 }
 
 // ---- the look (the second look audit of 2026-11-16) ---------------------------------------------

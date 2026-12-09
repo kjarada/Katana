@@ -961,6 +961,63 @@ mod utility_data {
     }
 
     #[test]
+    fn regrade_after_a_deleted_depth_says_the_depths_the_run_has_left() {
+        // Depths 0.5 and 0.7 at the ends of a three-point sewer; the last one
+        // deleted, the run's range is 0.5 to 0.5 from one depth - and nothing
+        // of the deleted depth is left on its point.
+        let scratch = scratch("depths");
+        let schedule = concat!(
+            "line,point,easting,northing,method,depth,h_unc,type\n",
+            "S9,S9-1,0.0,0.0,EML,0.5,0.10,sewer\n",
+            "S9,S9-2,4.0,0.0,EML,,0.10,\n",
+            "S9,S9-3,8.0,0.0,EML,0.7,0.10,\n",
+        );
+        let mut session = Session::default();
+        session.ok(&format!(
+            "UTILITY DRAW {}",
+            scratch.file("depths.csv", schedule)
+        ));
+        let last = point(&session, "S9-3");
+        select(&mut session, vec![last]);
+        session.ok("PROP DELETE utility.depth");
+        session.ok("UTILITY REGRADE DRAWING");
+
+        let edited = scratch.file(
+            "edited.csv",
+            &replaced(schedule, "S9,S9-3,8.0,0.0,EML,0.7,", "S9,S9-3,8.0,0.0,EML,,"),
+        );
+        assert_eq!(drawing(&session.document), drawn_from(&edited, ""));
+        let mut runs = 0;
+        session.document.model().entities.for_each(|entity| {
+            if entity.r#type() == EntityType::Polyline {
+                runs += 1;
+                assert_eq!(
+                    entity.properties.get(keys::DEPTH_MIN),
+                    Some(&PropertyValue::Real(0.5))
+                );
+                assert_eq!(
+                    entity.properties.get(keys::DEPTH_MAX),
+                    Some(&PropertyValue::Real(0.5))
+                );
+                assert_eq!(
+                    entity.properties.get(keys::DEPTHS),
+                    Some(&PropertyValue::Integer(1))
+                );
+                assert_eq!(
+                    entity.properties.get(keys::ASSET_TYPE),
+                    Some(&PropertyValue::Text(String::from("Sewer")))
+                );
+            }
+        });
+        assert_eq!(runs, 1);
+        let Some(regraded) = session.document.model().entities.find(last) else {
+            panic!("no entity #{last}");
+        };
+        assert!(!regraded.properties.contains_key(keys::DEPTH_MIN));
+        assert!(!regraded.properties.contains_key(keys::DEPTHS));
+    }
+
+    #[test]
     fn regrade_is_one_step_and_all_or_nothing() {
         let mut session = Session::default();
         session.ok(&format!("UTILITY DRAW {}", sample("schedule.csv")));

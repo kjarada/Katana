@@ -464,6 +464,36 @@ class Command(unittest.TestCase):
             with self.assertRaises(converter.ConversionError):
                 converter.main([source, os.path.join(folder, "out.json"), "--user-slots", "signature"])
 
+    def test_the_north_style_is_written_after_the_user_slots_only_when_given(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "probe.tbf")
+            palette = os.path.join(folder, "palette.json")
+            out = os.path.join(folder, "probe.json")
+            with open(source, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(FIXTURE)
+            with open(palette, "w", encoding="utf-8", newline="\n") as stream:
+                json.dump(PALETTE, stream)
+            printed = io.StringIO()
+            stdout, sys.stdout = sys.stdout, printed
+            try:
+                code = converter.main([source, out, "--palette", palette, "--north-style", "mga"])
+            finally:
+                sys.stdout = stdout
+            self.assertEqual(code, 0)
+            with open(out, "r", encoding="utf-8") as stream:
+                frame = json.load(stream)
+        self.assertEqual(frame["north_style"], "mga")
+        keys = list(frame)
+        self.assertEqual(keys[keys.index("user_slots") + 1], "north_style")
+        self.assertEqual(keys[keys.index("north_style") + 1], "cells")
+        # Not given: no member, which the frame reader takes as the plain arrow.
+        self.assertNotIn("north_style", convert())
+
+    def test_a_north_style_that_is_not_one_is_refused(self):
+        with self.assertRaises(converter.ConversionError) as caught:
+            convert(north_style="compass")
+        self.assertIn("plain or mga", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

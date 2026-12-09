@@ -727,11 +727,22 @@ fn choose_and_install(document: &mut Document, host: &CustomisationHost) -> Cust
 /// found - the report's `problems` and `kept_from_another_built_in`
 /// (Document::set_customisation_start) - so that a report of the session
 /// asked for later (customisation_json) still says what a front end said once.
+/// And it adds the label styles the customisation offers to the drawing the
+/// session starts with (Document::add_customisation_label_styles).
 pub fn start_customisation(
     document: &mut Document,
     host: &CustomisationHost,
 ) -> CustomisationStart {
-    let report = choose_and_install(document, host);
+    let mut report = choose_and_install(document, host);
+    // The label styles it offers, into the drawing the session starts with:
+    // with no undo step, since that drawing is untouched
+    // (Document::add_customisation_label_styles).
+    if let Err(error) = document.add_customisation_label_styles() {
+        report.problems.push(format!(
+            "the customisation's label styles are not added to the drawing: {}",
+            error.describe()
+        ));
+    }
     // Left on the Document as well as handed back. The front end says it
     // once, where its errors go; whoever asks what the session holds later -
     // CUSTOMISE JSON, a client of katana_mcp, which is never shown that

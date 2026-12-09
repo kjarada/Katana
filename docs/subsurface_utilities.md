@@ -410,7 +410,8 @@ why a stretch is QL-C without running the report again. A property that was
 not recorded, or cannot be computed, is absent - absent is not zero - and
 that includes `utility.status`, which a schedule without one leaves off, as
 the report lists it missing. Two are always there: `utility.type`, which
-names the layer (`unknown` when not recorded), and `utility.level_ref` beside
+names the layer (`unknown` when not recorded) - and `utility.asset_type`,
+which is made from it, beside it - and `utility.level_ref` beside
 a level or a depth, the part of the service it is on - `top` for a level
 given with no reference, as the grading and the cover read it, so it does
 not say whether the reference was recorded. A reference recorded as
@@ -423,11 +424,45 @@ the next point and its schema fields - and its line's attributes too. So the
 points alone are the schedule: "Drawing data", below, reads them back, and
 the runs are derived output that `UTILITY REGRADE` draws again.
 
+**What a plan's label says of a service is on its runs too**, for a label
+style to read (`docs/customisation.md`, "Label styles and sheet notes": the
+NSW customisation's `NSW Utility Service` writes "Endeavour Energy -
+Electricity" / "PVC Ø50mm" / "DEPTH RANGE 0.5m-0.7m - QL.B" from them).
+
+- `utility.asset_type` is the type's AS 5488.2 Table A.4 asset type name
+  (`subsurface::utility_asset_type_name`, the inverse of the reading of
+  those names by `subsurface::parse_utility_type`): Communication, Drainage
+  (stormwater), Electricity, Fire Service, Gas, ITS, Petroleum (fuel), Sewer,
+  Water - and Water for recycled water too, as the table lists no recycled
+  water asset type (it is a water service, told apart by its colour and its
+  owner) - and Not Specified for an unknown service and for "other", a kind
+  stated but not one the table lists: a name made up for it would read back
+  as no kind at all. Derived from `utility.type`, so always there with it,
+  and never read back.
+- `utility.depth_min`, `utility.depth_max` (metres) and `utility.depths` (a
+  whole number) are the least and the greatest recorded depth of the run's
+  vertices and how many have one: 0.5, unrecorded and 0.7 give 0.5, 0.7 and
+  2. Only a depth as RECORDED (`utility.depth`) counts. A vertex with a level
+  and no depth has a depth below the ground only as the grading works it out,
+  its cover, on a surface that may be another survey's, and a label that
+  mixed the two would state as found what was computed. All three are absent
+  when no vertex of the run has a depth - absent is not zero - so a label
+  says the quality level alone. A point carries its own depth the same way
+  (both its depth, a count of 1), so one label template reads a pothole as it
+  reads a run.
+
+All four are drawn output, as the grading is: `UTILITY REGRADE` replaces them
+on a point (`utility_data::regrade_after_a_deleted_depth_says_the_depths_the_run_has_left`)
+and the drawing read back as the schedule reads none of them.
+`utility_drawing::a_run_says_the_least_and_greatest_of_its_recorded_depths_and_how_many_it_has`,
+`utility_drawing::a_run_with_no_recorded_depth_has_no_depth_range_though_its_levels_are_known`
+and `utility_drawing::every_drawn_service_names_its_as5488_asset_type` hold them.
+
 | On | Properties |
 |---|---|
-| each polyline | `utility.line`, `utility.type`, `utility.quality_level` (the run's), `utility.limited_by` (why the run is below its ends, each reason once), `utility.length` (the run's plan length), `utility.from` and `utility.to` (its end vertices), `utility.owner`, `utility.material`, `utility.diameter` (metres) and `utility.diameter_inside`, `utility.configuration`, `utility.description`, `utility.status` |
-| each point: the row | `utility.line`, `utility.vertex`, `utility.order` (its place along the line, from 1), `utility.method`, `utility.level` and `utility.depth` (as recorded), `utility.level_ref`, `utility.surface_level`, `utility.h_unc` and `utility.v_unc`, `utility.claimed`, `utility.verifies`, `utility.path` (to the next point: on every point but the last when the schedule gave a path for any stretch of the line, else on none), and the line's `utility.type`, `utility.owner`, `utility.material`, `utility.diameter`, `utility.diameter_inside`, `utility.configuration`, `utility.description`, `utility.status` |
-| each point: the grading | `utility.quality_level` (the vertex's graded level), `utility.over_claim`, `utility.service_level`, `utility.level_qualified`, `utility.cover` with `utility.cover_note`, `utility.cover_below_minimum` (only with `MINCOVER`) |
+| each polyline | `utility.line`, `utility.type`, `utility.asset_type`, `utility.quality_level` (the run's), `utility.limited_by` (why the run is below its ends, each reason once), `utility.length` (the run's plan length), `utility.from` and `utility.to` (its end vertices), `utility.depth_min`, `utility.depth_max` and `utility.depths` (the run's recorded depths, below), `utility.owner`, `utility.material`, `utility.diameter` (metres) and `utility.diameter_inside`, `utility.configuration`, `utility.description`, `utility.status` |
+| each point: the row | `utility.line`, `utility.vertex`, `utility.order` (its place along the line, from 1), `utility.method`, `utility.level` and `utility.depth` (as recorded), `utility.level_ref`, `utility.surface_level`, `utility.h_unc` and `utility.v_unc`, `utility.claimed`, `utility.verifies`, `utility.path` (to the next point: on every point but the last when the schedule gave a path for any stretch of the line, else on none), and the line's `utility.type`, `utility.asset_type`, `utility.owner`, `utility.material`, `utility.diameter`, `utility.diameter_inside`, `utility.configuration`, `utility.description`, `utility.status` |
+| each point: the grading | `utility.quality_level` (the vertex's graded level), `utility.over_claim`, `utility.service_level`, `utility.level_qualified`, `utility.cover` with `utility.cover_note`, `utility.cover_below_minimum` (only with `MINCOVER`), and `utility.depth_min`, `utility.depth_max` and `utility.depths` of its own depth (both its depth, and 1) |
 | each point: the settings | `utility.spacing`, the `SPACING` it was graded with (metres; absent only when the rule was switched off through the API), and `utility.min_cover`, the `MINCOVER` (absent when none was given): what `REGRADE` grades it with again unless told otherwise |
 | both | a delivery schema's own attributes, uninterpreted, as `utility.field.<name>`: a polyline its line's, a point its line's and its own. Which is which is the schedule format's to say (`subsurface::utility_csv_columns`, `CarriedOn`), as it said when the schedule was read |
 | both | a cell the reader reads as "not recorded", or in part, as the schedule wrote it, as `utility.recorded.<column>`: the line's `type` ("Not Specified", "N"), `status` ("Unknown") and `size` ("Not Applicable", "1200 x 900", a size beside `diameter_mm`) on its polylines and points; a vertex's `ql` ("Unknown") and `level_ref` (given with nothing measured on it) on its point. See `UTILITY CHECK <scope>`, below |

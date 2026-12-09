@@ -24,6 +24,10 @@
 //!   CUSTOMISE REMOVE <definition>... [FORCE]
 //!   CUSTOMISE REMOVE CODE <key>...
 //!   CUSTOMISE SET <key>=<value>...       auto.codes, auto.linework, linework.*
+//!   CUSTOMISE NOTES                      the sheet notes the customisation offers
+//!   CUSTOMISE NOTE <name>                one of them, its text a line a record
+//!   CUSTOMISE LABELSTYLES                add the label styles it offers that the
+//!                                        drawing lacks (an opened project)
 //! ```
 //!
 //! A KEYWORD IS THE WHOLE FIRST WORD, in any case. The command line removes
@@ -64,7 +68,7 @@ use katana_entity::customisation::{
     validate_customisation_name,
 };
 use katana_entity::linework_codes::linework_code_members;
-use katana_entity::{Customisation, CustomisationWriteOptions, SurveyMap};
+use katana_entity::{Customisation, CustomisationSheetNote, CustomisationWriteOptions, SurveyMap};
 
 use crate::customisation_host::{
     BuiltInCustomisation, CustomisationHost, KEPT_CUSTOMISATION_VARIABLE, built_in_choices,
@@ -104,6 +108,7 @@ const REMOVE_USAGE: &str =
 const SET_USAGE: &str = "CUSTOMISE SET <key>=<value>...; keys: auto.codes=on|off \
                          auto.linework=on|off \
                          linework.start|end|close|arcstart|arcend|join|rectangle=<word>";
+const NOTE_USAGE: &str = "CUSTOMISE NOTE <name>";
 
 // How many names of a list a reply prints before it only counts the rest: a
 // Replace of the whole library removes hundreds.
@@ -302,6 +307,19 @@ fn write_whole(file: &Path, text: &[u8], replaced: Option<&Replaced<'_>>) -> Sta
 
 fn state_record(document: &Document) -> String {
     customisation_state_record(&customisation_summary(document))
+}
+
+// Adds to the drawing what it lacks of the label styles the session's
+// customisation offers now (Document::add_customisation_label_styles) and
+// says so in a record ending in '\n' - or says nothing when it offers none,
+// so that the reply of a customisation without them is what it always was.
+// Every verb that installs a customisation runs it after the install.
+fn label_styles_reply(document: &mut Document) -> Result<String> {
+    let offered = document.add_customisation_label_styles()?;
+    if offered.added.is_empty() && offered.kept.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("{}\n", offered.record()))
 }
 
 fn trimmed_reply(mut text: String) -> String {
@@ -506,6 +524,11 @@ fn load(
             &undefined,
             &undefined_in_built_in(context),
         ));
+    }
+    // A load of definitions alone brings no label styles, and leaves the
+    // drawing's as they are.
+    if !definitions_only {
+        reply.push_str(&label_styles_reply(document)?);
     }
     reply.push_str(&state_record(document));
     Ok(reply)
@@ -734,7 +757,9 @@ fn install_chosen(
     }
     reply.push_str(&counts_of(document));
     reply.push_str(&format!(" kept={}", yes_no(kept)));
-    Ok(reply)
+    reply.push('\n');
+    reply.push_str(&label_styles_reply(document)?);
+    Ok(trimmed_reply(reply))
 }
 
 fn reset_to_built_in(
@@ -1075,12 +1100,13 @@ fn revert(document: &mut Document, context: &mut CustomisationVerbContext) -> Re
     let read = read_customisation_file(&file)?;
     document.install_customisation(read.customisation, CustomisationOrigin::Kept, true)?;
     context.kept_digest = Some(read.digest);
-    Ok(format!(
-        "reverted file={} name={}{}",
+    let label_styles = label_styles_reply(document)?;
+    Ok(trimmed_reply(format!(
+        "reverted file={} name={}{}\n{label_styles}",
         path_value(&file),
         record_value(&document.customisation_state().name),
         counts_of(document)
-    ))
+    )))
 }
 
 // ---- removing -----------------------------------------------------------------------------
@@ -1314,6 +1340,61 @@ fn set_values(document: &mut Document, args: &[String]) -> Result<String> {
     Ok(reply)
 }
 
+// ---- sheet notes --------------------------------------------------------------------------
+
+// What a list shows of one note.
+fn note_record(note: &CustomisationSheetNote) -> String {
+    format!(
+        "note name={} title={} emphasis={} lines={}",
+        record_value(&note.name),
+        record_value(&note.title),
+        record_value(&note.emphasis),
+        note.text.split('\n').count()
+    )
+}
+
+// CUSTOMISE NOTES: the sheet notes the session's customisation offers, in its
+// order.
+fn notes_list(document: &Document) -> String {
+    let notes = &document.customisation_state().sheet_notes;
+    let mut reply = format!("notes count={}", notes.len());
+    for note in notes {
+        reply.push('\n');
+        reply.push_str(&note_record(note));
+    }
+    reply
+}
+
+// CUSTOMISE NOTE <name>: the note's record, then its text a line a record,
+// `line text=...`, so that a line holding a quote or an '=' is still one
+// value a script reads. A name is one case by its rule
+// (validate_sheet_note_name), so it is matched in any.
+fn note_text(document: &Document, words: &[String]) -> Result<String> {
+    let [name] = words else {
+        return Err(usage(NOTE_USAGE));
+    };
+    let notes = &document.customisation_state().sheet_notes;
+    let Some(note) = notes.iter().find(|note| is(&note.name, name)) else {
+        return Err(make_error(
+            ErrorCode::NotFound,
+            format!(
+                "CUSTOMISE NOTE: the customisation offers no sheet note of that name; {}",
+                if notes.is_empty() {
+                    "it offers none"
+                } else {
+                    "CUSTOMISE NOTES lists them"
+                }
+            ),
+            name.as_str(),
+        ));
+    };
+    let mut reply = note_record(note);
+    for line in note.text.split('\n') {
+        reply.push_str(&format!("\nline text={}", record_value(line)));
+    }
+    Ok(reply)
+}
+
 /// The context of a session that begins now: `host`, and its kept file as it
 /// is at this moment. So hand it over where the session starts - BEFORE
 /// start_customisation reads the file, not after: read the other way round, a
@@ -1350,10 +1431,20 @@ pub fn run_customisation_verb(
     let rest = &args[1..];
     // The words that take nothing after them say so, rather than read a
     // second word as a file or ignore it.
-    for alone in ["JSON", "RESET", "KEEP", "REVERT"] {
+    for alone in ["JSON", "RESET", "KEEP", "REVERT", "NOTES", "LABELSTYLES"] {
         if is(word, alone) && !rest.is_empty() {
             return Err(usage(&format!("CUSTOMISE {alone}")));
         }
+    }
+    if is(word, "NOTES") {
+        return Ok(notes_list(document));
+    }
+    if is(word, "NOTE") {
+        return note_text(document, rest);
+    }
+    if is(word, "LABELSTYLES") {
+        let offered = document.add_customisation_label_styles()?;
+        return Ok(offered.record());
     }
     if is(word, "JSON") {
         // The built-ins it lists are the host's, as CUSTOMISE BUILTIN lists them.
@@ -1481,6 +1572,14 @@ Settings  CUSTOMISE SET <key>=<value>...   auto.codes=on|off and auto.linework=o
           .arcend, .join and .rectangle=<word>, a control's spelling in a field code (empty:
           that control is off). A key is given once in a line, and one refused item sets
           none: set <key>=<value> ...
+Sheets    A customisation may offer label styles and sheet notes; the report then says
+          offers labelstyles= notes=. Every line that installs one (a load, RESET, BUILTIN
+          <name>, REVERT) adds to the drawing the label styles it lacks by name, keeping
+          the drawing's own of a name: labelstyles added= kept=
+          CUSTOMISE LABELSTYLES   the same for the drawing as it is - an opened project -
+          as one undo step: labelstyles added= kept=
+          CUSTOMISE NOTES   notes count=, then note name= title= emphasis= lines=, one a note
+          CUSTOMISE NOTE <name>   that note's record, then line text=, one a line of its text
 Editing a customisation changes the session only: KEEP makes it what the next start gives."#;
     // The default is whatever this build compiled in as its default: its name
     // is read, not written here, since a build may be given another file.

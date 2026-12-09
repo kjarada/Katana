@@ -9,8 +9,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use katana_cad::plot::{PaperSize, paper_dimensions};
-use katana_cad::plotting::frame::built_in_frame;
-use katana_cad::plotting::sheet_set::{Sheet, SheetSet, Viewport, ViewportKind};
+use katana_cad::plotting::frame::{BUILT_IN_FRAME_ID, built_in_frame};
+use katana_cad::plotting::north_arrow::NorthStyle;
+use katana_cad::plotting::sheet_set::{FieldContext, Sheet, SheetSet, Viewport, ViewportKind};
 use katana_cad::scene::SceneSurface;
 use katana_cad::terrain::surface_style::{
     SurfaceDisplayStyle, SurfaceStyleSet, built_in_surface_styles,
@@ -29,7 +30,8 @@ use katana_window::sheet_painter::{
 };
 
 use crate::support::{
-    Painting, add_line, bx, colour_in, double_eq, ink_in, near, painted, painted_with,
+    Painting, add_line, bx, colour_in, copy_of, double_eq, ink_in, near, painted, painted_with,
+    pixels_of,
 };
 use crate::window_support::Scratch;
 
@@ -73,6 +75,69 @@ fn source_of(model: &Model) -> SheetSource<'_> {
 /// Pixels in the paper box close to `colour`: every channel less than 40 from it.
 fn colour_near(image: &Image, paper: &Box2, colour: Color) -> usize {
     colour_in(image, paper, colour, 39)
+}
+
+// ---- the north arrow's MGA style ----------------------------------------------------------------
+//
+// One plan, (100, 100)-(300, 250), with a north arrow. The painter's arrow is centred 3.5 + 4.5 mm
+// in from the view's right and 5.5 + 4.5 mm down from its top: (292, 240), its circle down to 235.5
+// and its plain knock-out down to 234.5. The MGA style's label is set from 4.5 + 1.2 mm under the
+// centre, 234.3, 1.6 mm high, centred on x 292 (moved left only when wider than about 13 mm, which
+// "MGA Zone 56" in Arial at 1.6 mm, 0.9 wide, is not); the GDA mark 1 mm under it, 231.7 down to
+// 225.7 and 288 to 296 (sheet_painter's north_words_place). The boxes below keep half a millimetre
+// and more from those edges, and a millimetre from the view's border at x 300.
+
+const UTILITY_FRAME: &str = "nsw_a3_utility_cross_section";
+
+/// A sheet in `frame` with the plan, its arrow in `style` (None: as the frame).
+fn north_sheet(frame: &str, style: Option<NorthStyle>) -> SheetSet {
+    let mut sheet = a3("PLAN");
+    sheet.frame = String::from(frame);
+    sheet.viewports.push(Viewport {
+        north_arrow: true,
+        north_style: style,
+        ..plan_at(
+            bx(100.0, 100.0, 300.0, 250.0),
+            1000.0,
+            Point2::new(0.0, 0.0),
+            0.0,
+        )
+    });
+    SheetSet {
+        sheets: vec![sheet],
+        ..SheetSet::default()
+    }
+}
+
+/// An empty drawing's source, in a project whose coordinate system is `system`.
+fn source_in<'a>(model: &'a Model, system: &str) -> SheetSource<'a> {
+    SheetSource {
+        fields: FieldContext {
+            coordinate_system: String::from(system),
+            ..FieldContext::default()
+        },
+        ..source_of(model)
+    }
+}
+
+/// The label's band under the arrow.
+fn north_label_box() -> Box2 {
+    bx(283.0, 232.4, 299.0, 234.6)
+}
+
+/// Inside the GDA mark's rounded box: its two lines of words, not its edge.
+fn gda_mark_inside() -> Box2 {
+    bx(288.6, 226.3, 295.4, 231.1)
+}
+
+/// The mark with its edge, and a margin all round; clear of the label above it.
+fn gda_mark_around() -> Box2 {
+    bx(286.0, 224.5, 298.0, 232.0)
+}
+
+/// The arrow, its circle and its "N", above the words.
+fn north_arrow_area() -> Box2 {
+    bx(284.0, 235.0, 299.0, 249.5)
 }
 
 /// A `width` x `height` raster whose pixel (x, y) is `colour(x, y)` (with its alpha), placed by
@@ -744,6 +809,59 @@ mod sheet_painter {
     }
 
     #[test]
+    fn an_emphasised_note_is_shaded_framed_or_red_and_draws_its_own_edge() {
+        let model = Model::new();
+        let mut set = one_sheet();
+        let note = |id: &str, rect: Box2, title: &str, text: &str, emphasis: &str| Viewport {
+            id: String::from(id),
+            kind: ViewportKind::Notes,
+            rect,
+            title: String::from(title),
+            text: String::from(text),
+            emphasis: String::from(emphasis),
+            ..Viewport::default()
+        };
+        set.sheets[0].viewports = vec![
+            note(
+                "vp1",
+                bx(50.0, 220.0, 150.0, 270.0),
+                "CLASSIFICATION",
+                "LEVEL B IS DETECTED.",
+                "shaded",
+            ),
+            note(
+                "vp2",
+                bx(50.0, 150.0, 150.0, 200.0),
+                "",
+                "EXTENT OF INVESTIGATION",
+                "boxed-magenta",
+            ),
+            note(
+                "vp3",
+                bx(200.0, 220.0, 300.0, 270.0),
+                "",
+                "ALL UTILITIES NEED TO BE POTHOLED.",
+                "warning",
+            ),
+            note("vp4", bx(200.0, 150.0, 300.0, 200.0), "", "PLAIN WORDS.", ""),
+        ];
+        let source = source_of(&model);
+        let (paper, _) = painted(&set, &source, "emphasised_notes");
+        // The grey ground, in a corner the words do not reach (they start at the top).
+        assert!(
+            colour_near(&paper, &bx(130.0, 222.0, 148.0, 228.0), Color::rgb(225, 225, 225)) > 100
+        );
+        // The magenta frame, 1.25 mm inside the view's left edge, 0.5 mm wide; the words are
+        // centred well clear of it.
+        assert!(colour_near(&paper, &bx(51.0, 160.0, 51.6, 190.0), Color::rgb(255, 0, 255)) > 0);
+        // The warning's words in red, under its 2.5 mm margin: it has no heading.
+        assert!(colour_near(&paper, &bx(202.0, 255.0, 298.0, 268.0), Color::rgb(230, 0, 0)) > 0);
+        // An emphasised note is not boxed in black; a plain one still is.
+        assert_eq!(ink_in(&paper, &bx(199.9, 230.0, 200.3, 260.0)), 0);
+        assert!(ink_in(&paper, &bx(199.9, 160.0, 200.3, 190.0)) > 0);
+    }
+
+    #[test]
     fn the_whole_set_is_one_vector_pdf_a_page_a_sheet() {
         let mut model = Model::new();
         add_line(&mut model, Point2::new(0.0, 0.0), Point2::new(100.0, 50.0));
@@ -861,5 +979,81 @@ mod sheet_painter {
 
         // And a drawing with no surfaces at all.
         assert!(problems_of(None, Point2::new(5.0, 5.0)).is_empty());
+    }
+
+    // ---- the north arrow's MGA style ----------------------------------------------------------
+
+    #[test]
+    fn the_mga_arrow_writes_the_projects_zone_and_a_gda_mark_under_an_arrow_that_stays_put() {
+        let model = Model::new();
+        let source = source_in(&model, "EPSG:7856");
+        let (plain, _) = painted(
+            &north_sheet(BUILT_IN_FRAME_ID, Some(NorthStyle::Plain)),
+            &source,
+            "north_plain",
+        );
+        let (mga, _) = painted(
+            &north_sheet(BUILT_IN_FRAME_ID, Some(NorthStyle::Mga)),
+            &source,
+            "north_mga",
+        );
+        // Under the plain arrow the empty plan is white; the MGA style writes there.
+        let label = ink_in(&mga, &north_label_box());
+        assert!(label > ink_in(&plain, &north_label_box()) + 20, "label {label}");
+        let mark = ink_in(&mga, &gda_mark_inside());
+        assert!(mark > ink_in(&plain, &gda_mark_inside()) + 20, "mark {mark}");
+        // The arrow itself is where it was, drawn as it was.
+        let arrow = pixels_of(&north_arrow_area());
+        assert!(
+            copy_of(&plain, arrow) == copy_of(&mga, arrow),
+            "the arrow moved or changed"
+        );
+    }
+
+    #[test]
+    fn a_project_off_mga_is_labelled_grid_north_and_has_no_gda_mark() {
+        let model = Model::new();
+        let set = north_sheet(BUILT_IN_FRAME_ID, Some(NorthStyle::Mga));
+        let (grid, _) = painted(&set, &source_in(&model, "EPSG:4326"), "north_grid");
+        let (plain, _) = painted(
+            &north_sheet(BUILT_IN_FRAME_ID, Some(NorthStyle::Plain)),
+            &source_in(&model, "EPSG:4326"),
+            "north_grid_plain",
+        );
+        let label = ink_in(&grid, &north_label_box());
+        assert!(label > ink_in(&plain, &north_label_box()) + 20, "label {label}");
+        assert_eq!(ink_in(&grid, &gda_mark_around()), 0);
+        // And a project in no coordinate system at all.
+        let (none, _) = painted(&set, &source_in(&model, ""), "north_no_system");
+        assert!(ink_in(&none, &north_label_box()) > ink_in(&plain, &north_label_box()) + 20);
+        assert_eq!(ink_in(&none, &gda_mark_around()), 0);
+    }
+
+    #[test]
+    fn a_plan_on_the_utility_frame_carries_the_mga_words_unless_it_chose_the_plain_arrow() {
+        let model = Model::new();
+        // No document: what the customisation offers is not known, and the compiled-in frame is
+        // drawn as itself (resolve_sheet_frame).
+        let source = source_in(&model, "EPSG:7856");
+        let (follows, _) = painted(
+            &north_sheet(UTILITY_FRAME, None),
+            &source,
+            "north_utility_frame",
+        );
+        let (chose_plain, _) = painted(
+            &north_sheet(UTILITY_FRAME, Some(NorthStyle::Plain)),
+            &source,
+            "north_utility_frame_plain",
+        );
+        assert_eq!(ink_in(&chose_plain, &gda_mark_around()), 0);
+        assert!(ink_in(&follows, &gda_mark_inside()) > 20);
+        // On the default frame a view that chose nothing keeps the plain arrow it always had.
+        let (standard, _) = painted(
+            &north_sheet(BUILT_IN_FRAME_ID, None),
+            &source,
+            "north_default_frame",
+        );
+        assert_eq!(ink_in(&standard, &gda_mark_around()), 0);
+        assert_eq!(ink_in(&standard, &north_label_box()), 0);
     }
 }

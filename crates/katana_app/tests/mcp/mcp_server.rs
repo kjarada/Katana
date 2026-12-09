@@ -2225,6 +2225,65 @@ mod mcp_server {
         );
     }
 
+    // What a customisation offers its drawings and sheets is in the summary by
+    // name, and a note's words are one line away (docs/mcp.md, "The
+    // customisation"). The file is the test's own: one label style, one note
+    // of two lines.
+    #[test]
+    fn the_summary_names_the_label_styles_and_notes_and_a_line_reads_a_note() {
+        let mut client = Client::new();
+        client.initialize();
+        let dir = temp("customisation sheets");
+        let file = dir.file("sheets.customisation.json");
+        std::fs::write(
+            &file,
+            concat!(
+                r#"{"format": "katana-customisation", "version": 3, "name": "Sheets", "#,
+                r#""labelStyles": [{"name": "Service", "kind": "point", "text": "{prop.utility.owner}"}], "#,
+                r#""sheetNotes": [{"name": "plan-warnings", "emphasis": "warning", "text": ["ONE.", "TWO."]}]}"#
+            ),
+        )
+        .expect("the file is written");
+        let loaded = client.run_line(&format!("CUSTOMISE \"{file}\""));
+        assert!(!is_error(&loaded), "{}", text_of(&loaded));
+        // The drawing lacked the style, so the load added it.
+        holds(
+            &output_of(&loaded["structuredContent"]["commands"][0]),
+            "labelstyles added=1 kept=0",
+        );
+
+        let summary = client.call(
+            "katana_customisation",
+            object([("part", Json::from("summary"))]),
+        );
+        assert!(!is_error(&summary), "{}", text_of(&summary));
+        let content = &summary["structuredContent"];
+        assert_eq!(
+            content["labelStyles"],
+            Json::array_of([object([
+                ("name", Json::from("Service")),
+                ("kind", Json::from("point")),
+            ])])
+        );
+        assert_eq!(
+            content["sheetNotes"],
+            Json::array_of([object([
+                ("name", Json::from("plan-warnings")),
+                ("title", Json::from("")),
+                ("emphasis", Json::from("warning")),
+                ("lines", Json::from(2)),
+            ])])
+        );
+
+        let note = client.run_line("CUSTOMISE NOTE plan-warnings");
+        assert!(!is_error(&note), "{}", text_of(&note));
+        assert_eq!(
+            output_of(&note["structuredContent"]["commands"][0]),
+            "note name=plan-warnings title=\"\" emphasis=warning lines=2\nline text=ONE.\nline \
+             text=TWO."
+        );
+    }
+
     // The indices of the rules a codes filter took, checking that `total`
     // counts them.
     #[track_caller]

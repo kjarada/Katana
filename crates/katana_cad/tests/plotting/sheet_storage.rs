@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use katana_cad::plotting::generators::grid_sheets;
+use katana_cad::plotting::north_arrow::NorthStyle;
 use katana_cad::plotting::sheet_commands::{
     ADD_SHEETS, EDIT_VIEWPORT, MAXIMUM_LOGO_BYTES, add_sheet, add_sheets, duplicate_sheet,
     edit_viewport, field_context_for, frame_date, import_logo, logo_path, move_sheet, remove_sheet,
@@ -108,6 +109,7 @@ fn everything() -> SheetSet {
         },
         title: text("PLAN AT THE CORNER"),
         north_arrow: true,
+        north_style: Some(NorthStyle::Mga),
         scale_bar: true,
         locked: true,
         text: text("note"),

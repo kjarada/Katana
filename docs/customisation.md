@@ -141,7 +141,7 @@ written: case is not folded.
 | Member | Value | Left out | Holds |
 |---|---|---|---|
 | `format` | the text `katana-customisation` | **required** | what the file is |
-| `version` | a whole number, `1` or `2` | **required** | the version of this format: `2` when the file has `plotFrames`, else `1` ("The title frames of a customisation") |
+| `version` | a whole number, `1`, `2` or `3` | **required** | the version of this format: `3` when the file has `labelStyles` or `sheetNotes`, else `2` when it has `plotFrames`, else `1` ("The title frames of a customisation", "Label styles and sheet notes") |
 | `name` | text | **required** | the customisation's name (see "The name") |
 | `description` | text | empty | a line or two for whoever picks it from a list |
 | `notice` | a list of lines of text | none | the author's notice - a licence, a disclaimer - carried with the data and shown to whoever uses it |
@@ -151,6 +151,8 @@ written: case is not folded.
 | `linework` | an object of seven spellings | **absent: says nothing** | the linework control codes |
 | `automation` | an object of two switches | **absent: says nothing** | what is applied to survey data unasked |
 | `plotFrames` | a list of `{"name": ...}`, version 2 | none | the plot frames it offers beside the default ("The title frames of a customisation") |
+| `labelStyles` | a list of label styles, version 3 | none | the label styles it offers a drawing ("Label styles and sheet notes") |
+| `sheetNotes` | a list of notes, version 3 | none | the blocks of text it offers its sheets ("Label styles and sheet notes") |
 | `linestyles` | a list of definitions | none | the definitions not listed as symbols |
 | `symbols` | a list of definitions | none | the definitions listed as symbols |
 | `codes` | a list of rules, IN ORDER | none | the survey code rules |
@@ -427,7 +429,8 @@ they are there, converted from their title block file. It is the one place
 outside the subsurface utility tools where that organisation is named, and
 it is named in the frame's own data only; Katana Standard offers no frame, so
 its sheets keep the unbranded default. The NSW file is version 2 for it, and
-68 bytes longer (1,540,698).
+68 bytes longer (1,540,698); its label styles and sheet notes, below, made it
+version 3.
 
 *Rejected: the frame inline in the file.* A frame is a hundred kilobytes of
 coordinates a person does not edit, past this format's 1,000-byte bound on a
@@ -436,6 +439,152 @@ customisation undiffable and need a second reader of frames inside a strict
 one. *Rejected: a `file` member beside the name.* The name IS the frame's
 file's stem, and a second word for the same thing is a second place for them
 to disagree.
+
+### Label styles and sheet notes
+
+`labelStyles` and `sheetNotes`, the members of **version 3**, carry what a
+customisation offers a plan beside its linework: the label styles its leaders
+and labels are written with, and the blocks of text its sheets carry - the
+notes, the warnings, the lines of a key. They came for the owner's utility
+plans, whose services are labelled by a boxed leader of three lines
+("Endeavour Energy - Electricity" / "PVC Ø50mm" / "DEPTH RANGE 0.5m-0.7m -
+QL.B") and whose overview sheet carries the classification notes of AS
+5488.1 and the plan's warnings; the NSW built-in now offers both.
+
+```text
+  "labelStyles": [
+    {"name": "Service", "kind": "point", "text": "{prop.utility.owner} - {prop.utility.asset_type}"},
+    {"name": "Size", "kind": "segment", "text": "{=prop.utility.diameter * 1000:.0f} mm", "placement": "above"}
+  ],
+  "sheetNotes": [
+    {"name": "plan-warnings", "text": ["NOT ALL PROPERTY CONNECTIONS HAVE BEEN LOCATED.", "ALL UTILITIES ARE QL-B UNLESS OTHERWISE STATED."]},
+    {"name": "pothole-warning", "emphasis": "warning", "text": ["ALL UTILITIES NEED TO BE POTHOLED TO VERIFY LOCATIONS AND DEPTHS ARE CORRECT."]}
+  ],
+```
+
+**A label style** is the drawing's own `LabelStyle`, in the plain-data form a
+project already stores one in (`katana_entity::serialization::label_style_definition_to_json`):
+`name`, `kind` (`point`, `segment`, `arc`, `area`, `chainage`) and `text` (the
+template, lines separated by `\n`), all three **required** and always
+written; then `textStyle`, `paperHeight`, `placement`, `orientation`,
+`offset`, `leader`, `displace`, `priority`, `color`, `marker`, `markerSize`,
+`minimumLength`, `interval`, `tickInterval` and `tickLength`, each left out
+at `LabelStyle`'s default and written only where it differs. The words are
+each enumeration's own name, as `LABELSTYLE` takes them. `color` keeps the
+project's spelling rather than this format's `colour`: one style is then the
+same text in a project and in a customisation, and the strict reader refuses
+`colour` there as an unknown member rather than read it as nothing. A style
+is held to the check `LABELSTYLE NEW` holds it to (`LabelStyle`'s
+`validate`): a template that could never print - a value its kind has not,
+a step that applies to nothing - is refused by the reader and the writer,
+naming the entry (`labelStyles[0] "S": the label template is not valid`),
+not found when a leader first draws with it in someone's drawing. Two styles
+of one name are refused: a drawing holds one.
+
+A label style carries no look of a leader: the box round the NSW service
+labels is the leader's own `callout=box` (`docs/annotation.md`, "Smart
+leaders"), given on the `LEADER` line or in the Leader Manager, as a callout
+is for any leader.
+
+**A sheet note** is `CustomisationSheetNote`: `name` (**required**), `title`
+(a heading above the text; left out: none), `emphasis` (left out: plain) and
+`text` (**required**, a list of lines, never empty; a line is a paragraph,
+which a sheet wraps to its width - a list because a long note would pass the
+1,000-byte bound on one text, and a line a paragraph is what a diff shows).
+`CustomisationState::sheet_notes` holds them, in the file's order, and a sheet
+looks one up by `name`.
+
+- **A name** is 1 to 64 lower-case ASCII letters, digits, `-` and `_`,
+  beginning with a letter (`katana_entity::customisation::validate_sheet_note_name`),
+  for the reasons a frame's name is held to one case: it is a word a verb
+  and a sheet carry. Two notes of one name are refused.
+- **The emphasis** is one of a closed set, `SHEET_NOTE_EMPHASES`: `""` plain
+  text; `"bold"`, for a statement a plan stands on; `"shaded"`, the note on
+  a light grey ground, as a deliverable sets its classification notes apart;
+  `"warning"`, the text in red, for what must not be missed;
+  `"boxed-magenta"` and `"boxed-green"`, the text beside a box of that
+  colour, as a plan's key says what a magenta or a green outline marks (the
+  extent of the investigation, of a potholing trench). The words are the
+  sheets' own (`VIEW SET ... emphasis=`, `docs/plotting.md`), so a note reads
+  the same placed either way. Closed, because a
+  sheet draws each word one way and a word it did not know would be drawn as
+  nothing; a new look is a new word, and so a new version.
+
+**The version.** Both members are new, so they are version 3, and every rule
+of "The title frames of a customisation" holds: the writer writes the oldest
+version that holds the value (a customisation offering neither is still
+version 1 or 2), and a file that says version 1 or 2 and holds either member
+is refused, as a build of that version refuses it.
+
+**In a session.** An install takes both with the rest
+(`CustomisationState::label_styles`, `CustomisationState::sheet_notes`); the
+session as one customisation carries them, so `KEEP` and an export of the
+whole write them back as they came; a part (`EXPORT` with kind words,
+`DEFINITIONS`) carries neither, as it carries no frames. A merge takes them
+by name in both modes, and - unlike a frame, which is only a name - a style
+or a note a load offers of a name the session has takes its place where it
+stood, as a loaded definition does: each carries its words, and the person
+loaded the file for them. New ones follow in the order loaded.
+
+**Into the drawing.** A label style is used from the drawing's label style
+table: `LEADER ... labelstyle=`, `AUTOLABEL` rules and the Leader Manager's
+Attribute Template tab all read that table. So every line that installs a
+customisation - a load, `RESET`, `BUILTIN <name>`, `REVERT`, and the start -
+then adds to the drawing each style it offers that the drawing LACKS by name
+(`Document::add_customisation_label_styles`), and says so,
+`labelstyles added=3 kept=1`. A style the drawing already has of that name
+is the DRAWING'S, and is kept: it may be one a person changed, and installing
+a customisation is no edit of a drawing's own styles. On a drawing with a
+history, or one opened from a project, the styles are added as ONE undo step
+(`CUSTOMISE_LABEL_STYLES`), as `LABELSTYLE DEFAULTS` adds its set; an undo
+takes them out of the drawing and leaves the customisation installed. On a
+drawing nobody has touched - the one a session starts with, a new one - they
+are part of how it starts, with no step: an undo of "how the drawing
+started" would undo nothing a person did, and a drawing nobody touched must
+not ask to be saved for it. A new drawing starts with them as the first did.
+An opened project is not changed by opening it; `CUSTOMISE LABELSTYLES` adds
+what it lacks, as one step. `CUSTOMISE DEFINITIONS` brings no label styles
+and leaves the drawing's alone.
+
+*Rejected: looking a style up in the customisation when the drawing has
+none of the name.* Every reader of label styles - the leaders, the label
+placer, auto-labelling, the managers, the project store - would need the
+second place, and a project saved and opened elsewhere would print its
+labels with styles it does not hold. In the drawing, a style is saved with
+the drawing that uses it. *Rejected: replacing the drawing's style of the
+same name.* It would undo a person's change to it without a word, at every
+start. *Rejected: an undo step always.* A drawing nobody had touched would
+then be modified, and ask to be saved, by the program starting.
+
+**The NSW built-in offers** three label styles and six notes, the owner's
+plan wording, with the agency's own name left out of it:
+
+| Label style | Kind | Says |
+|---|---|---|
+| `NSW Utility Service` | point | `{prop.utility.owner} - {prop.utility.asset_type}`; the material up to its first " - " or " (" and the diameter in millimetres (`PVC Ø50mm`); `DEPTH RANGE 0.5m-0.7m - ` or `APPROX. DEPTH 0.7m - ` and the quality level with a dot (`QL.B`) |
+| `NSW Drainage Pipe` | point | the same three lines, for the drainage series |
+| `NSW Pipe Diameter` | segment, above its line | `375 Ø` along a pipe |
+
+The three lines read the keys a drawn service carries
+(`docs/subsurface_utilities.md`, "What the grading found is on the entities":
+`utility.asset_type`, `utility.depth_min`, `utility.depth_max`,
+`utility.depths`) through the template functions `if`, `first`, `before`,
+`fixed` and `replace` (`docs/annotation.md`). A line whose value is absent is
+dropped, so a service with no recorded depth says `QL.B` alone. The notes
+are `sui-classification` (`shaded`, titled with the AS 5488.1:2022 heading: the four
+quality levels, the spatial positions and the BYDA paragraphs),
+`plan-warnings` (`bold`), `pothole-warning` (`warning`), `extent-investigation`
+(`boxed-magenta`), `extent-potholing` (`boxed-green`) and `plan-notes`
+(titled `NOTES`: the plan's three numbered notes, the first saying "a 3D
+ground model and 3D utility model" where the reference named its models).
+
+`customisation_label_styles::label_styles_and_notes_are_written_one_a_line_in_a_version_3_file`,
+`customisation_label_styles::an_older_file_holding_label_styles_or_notes_is_refused_as_an_older_build_refuses_it`,
+`customisation_sheets::an_install_adds_the_label_styles_the_drawing_lacks_and_keeps_its_own_of_a_name`,
+`customisation_sheets::a_drawing_nobody_has_touched_takes_them_with_no_undo_step`,
+`builtin_sheets::the_nsw_customisation_offers_three_utility_label_styles_whose_templates_can_print`
+and `cli.the_nsw_customisation_brings_its_utility_label_styles_and_sheet_notes`
+hold it.
 
 ### The reader is strict
 
@@ -642,9 +791,11 @@ people as text, and one stroke a line is the unit a diff shows.
 2. Two blanks a level. The first line is `{` and the last `}`.
 3. Each top-level member starts a line, in this order: `format`, `version`,
    `name`, `description`, `notice`, `sources`, `basedOn`, `colours`,
-   `linework`, `automation`, `plotFrames`, `linestyles`, `symbols`, `codes`.
-4. The entries of `notice`, `sources`, `colours`, `plotFrames`, `linestyles`,
-   `symbols` and `codes` are one a line, four blanks in, with the closing
+   `linework`, `automation`, `plotFrames`, `labelStyles`, `sheetNotes`,
+   `linestyles`, `symbols`, `codes`.
+4. The entries of `notice`, `sources`, `colours`, `plotFrames`,
+   `labelStyles`, `sheetNotes`, `linestyles`, `symbols` and `codes` are one a
+   line, four blanks in, with the closing
    bracket on a line of its own two blanks in. `basedOn`, `linework` and `automation` are one
    line each.
 5. A definition is one line holding its members, in the order of the table
@@ -658,7 +809,10 @@ people as text, and one stroke a line is the unit a diff shows.
    lists them in, an object inside an entry included: a rule's `text` is
    `style`, `colour`, `units`, `size`, `justifyX`, `justifyY`, `offset`,
    `raise`, `angle`, `slant`, `widthFactor`, `underline`, `strikeout`,
-   `italic`, `weight`.
+   `italic`, `weight`. A label style is one line, `name`, `kind`, `text` and
+   then its other members in the order "Label styles and sheet notes" lists
+   them; a sheet note is one line, `name`, `title`, `emphasis`, then `text`,
+   its lines a list on that line.
 7. A member is `"name": value`, one blank after the colon. On one line,
    members and values are separated by a comma and a blank, with no blank
    inside the brackets: `{"a": 1, "b": [0, 1]}`. Entries on lines of their own
@@ -975,7 +1129,9 @@ these changes while `version` stays 1:
 - what makes two rules the same rule in a merge: `sets` and `key` together.
 
 Version 2 added `plotFrames` and nothing else; everything above holds for
-it as for version 1.
+it as for version 1. Version 3 added `labelStyles` and `sheetNotes` and
+nothing else - a label style's words and members, and the four emphases of a
+note, are version 3's and fixed with it.
 
 A build reads its own version and every older one, and refuses a newer file
 (`Unsupported`) rather than read it wrongly and write it back without what it
@@ -1047,6 +1203,21 @@ survives being read and written.
 
 ### Not done
 
+- **Sheet notes and label styles have no window of their own.** The window
+  reaches them through its command line (`CUSTOMISE NOTES`, `CUSTOMISE NOTE`,
+  `CUSTOMISE LABELSTYLES`), and the label styles through every window that
+  lists the drawing's label styles once they are in it (the Label Style
+  Manager, the Leader Manager's Attribute Template tab); no dialog lists or
+  shows a customisation's notes, and Settings does not list what a
+  customisation offers. A sheet that sets a note out is the overview sheet's
+  work (it reads `CustomisationState::sheet_notes` by name). It would take a
+  page of Settings beside the built-ins, listing both, with the note's text
+  shown.
+- **`KEEP` writes the customisation's label styles as they came,** not a
+  drawing's edited copy of one: a style is changed for good by editing the
+  customisation's file and loading it. Taking the drawing's back into the
+  customisation would need a verb that says which, as
+  `CUSTOMISE EXPORT ... ONLY` does for definitions.
 - **A part of one is written only from a manager's button or a typed line.**
   The verbs that read and write one are in the interpreter ("The verbs",
   below), and every front end runs them: `katana_cli` and `katana_mcp`, and
@@ -1182,6 +1353,9 @@ had come to differ, are gone, and the older files they read no longer load.
 | `CUSTOMISE REMOVE <definition>... [FORCE]` | removes definitions; refused while one is in use, unless `FORCE` |
 | `CUSTOMISE REMOVE CODE <key>...` | removes every rule of each key |
 | `CUSTOMISE SET <key>=<value>...` | `auto.codes` and `auto.linework` (`on`, `off`); `linework.start`, `.end`, `.close`, `.arcstart`, `.arcend`, `.join`, `.rectangle` (a spelling; empty switches that control off) |
+| `CUSTOMISE NOTES` | the sheet notes the customisation offers ("Label styles and sheet notes") |
+| `CUSTOMISE NOTE <name>` | one of them, its name in any letter case: its record, then its text a line a record |
+| `CUSTOMISE LABELSTYLES` | adds to the drawing the label styles the customisation offers that it lacks by name, as one undo step: what an install does, for an opened project |
 
 **What `kept=yes` means.** The record's `kept` says the session is what the
 next start gives. With no kept file at all - a session the program gave none,
@@ -1351,6 +1525,7 @@ CUSTOMISE                 the two count lines, then
                           source name=<n> definitions=yes|no rules=yes|no        one a source, in load order
                           automation auto.codes=on|off auto.linework=on|off
                           linework linework.start=ST linework.end=END ... linework.rectangle=RECT
+                          offers labelstyles=<n> notes=<n>                        only when it offers either
                           missing name=<n>                                        one a name the open project recorded and the session lacks
                           then the coverage lines
 CUSTOMISE [REPLACE] f...  repeated file=<f>                                       a file named twice
@@ -1360,19 +1535,32 @@ CUSTOMISE [REPLACE] f...  repeated file=<f>                                     
                           removed definition=<name>   removed code=<key>          up to 20 of each
                           undefined names=<n> [in_built_in=<k>]                   names the rules ask for that nothing defines; k of them the built-in's own, when k is not 0
                           undefined name=<name> [in_built_in=yes]                 up to 20
+                          labelstyles added=<n> kept=<n>                          when the session offers label styles: added to the drawing, and the drawing's own kept
                           customisation name=...                                  what is loaded now
 CUSTOMISE EXPORT f ...    exported file=<f> name=<n> definitions=<n> codes=<n> rules=<n> replaced=yes|no
 CUSTOMISE RESET           reset name=<n> definitions=<n> codes=<n> rules=<n> kept=yes|no
+                          labelstyles added=<n> kept=<n>                          as for a load
 CUSTOMISE BUILTIN         builtins count=<n> default=<name> active=<name> [based_on=<name>]
                           builtin name=<n> default=yes|no active=yes|no definitions=<n> codes=<n> rules=<n> source=<file> description=<text> [problem=<why>]    one a built-in
 CUSTOMISE BUILTIN <name>  used name=<n> default=yes|no definitions=<n> codes=<n> rules=<n> kept=yes|no
+                          labelstyles added=<n> kept=<n>                          as for a load
 CUSTOMISE KEEP            kept file=<f> written=yes name=<n> definitions=<n> codes=<n> rules=<n> backup=<f>.bak|none [set_aside=<f>.bad]
                           kept file=<f> written=no reason=the-session-is-the-built-in backup=<f>.bak|none [set_aside=<f>.bad]
 CUSTOMISE REVERT          reverted file=<f> name=<n> definitions=<n> codes=<n> rules=<n>
+                          labelstyles added=<n> kept=<n>                          as for a load
 CUSTOMISE REMOVE a b      removed definition=<name> rules=<n> styles=<n> layers=<n>   one a name: the rules, styles and layers that still name it
 CUSTOMISE REMOVE CODE k   removed code=<key> rules=<n>                            one a key
 CUSTOMISE SET k=v ...     set <k>=<v> ...
+CUSTOMISE NOTES           notes count=<n>
+                          note name=<n> title=<text> emphasis=<word> lines=<n>    one a note, in the customisation's order
+CUSTOMISE NOTE <name>     note name=<n> title=<text> emphasis=<word> lines=<n>
+                          line text=<text>                                        one a line of the note's text
+CUSTOMISE LABELSTYLES     labelstyles added=<n> kept=<n>                          always, 0 and 0 of a customisation that offers none
 ```
+
+A note's text is given a line a record, `line text=...`, rather than as the
+reply's own lines: a line of a note may hold a quote, an `=` or a word a
+script reads, and a record's value is one value whatever it holds.
 
 The report's first lines are the two counts when the session holds a
 definition or a rule. With neither it says so in one of two ways: `No
@@ -1401,7 +1589,10 @@ alphabetical order, two blanks a level, with `name`, `origin`, `kept`,
 `description`, `notice`, `basedOn`, `builtIn`, `builtIns` (each built-in the
 program has: `name`, `description`, `source`, `default`, `active`,
 `definitions`, `codes`, `rules`, and `problem` for one that did not read),
-`sources` (each with its notice), `counts`, `automation`, `linework`, `colours`, `problems`,
+`sources` (each with its notice), `counts`, `automation`, `linework`, `colours`,
+`labelStyles` (each label style the customisation offers, `name` and `kind`),
+`sheetNotes` (each note, `name`, `title`, `emphasis` and how many `lines`; its
+words are `CUSTOMISE NOTE`'s), `problems`,
 `coverage`, `missing` and `start`. `automation`, `linework` and `basedOn` use
 the format's own member names, so the report reads against a file. `problems`
 is the lint `CODE CHECK` prints, counted - `rules`, `cannotApply`, `warnings`,
@@ -2172,7 +2363,11 @@ the committed file by hand, on the same day, so two rows of dashes are all its
 `notice` holds and the file was 1,540,630 bytes, not the 1,541,462 the converter
 writes (definitions, rules and colours are the same). It is 1,540,698 bytes
 since 2026-11-19, when the owner's title frame was offered in it, which made
-it version 2 ("The title frames of a customisation"). Converting again gives
+it version 2 ("The title frames of a customisation"), and 1,545,958 bytes
+since 2026-12-09, when the label styles and sheet notes of the owner's own
+utility plans were added to it, which made it version 3 ("Label styles and
+sheet notes"; the members were added by hand, the rest of the file left as
+it was). Converting again gives
 the longer file; the committed one is the owner's edit of it and no program
 writes it. The decision to commit the file and to remove the notice is the
 owner's. The owner states that the information in the file is public and has

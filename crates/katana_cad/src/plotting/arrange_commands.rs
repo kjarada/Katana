@@ -23,11 +23,12 @@ use katana_geometry::{Box2, Point2};
 use katana_math::cpp;
 
 use crate::document::Document;
-use crate::plot::sheet_scale_at_least;
+use crate::plot::{round_scale_at_least, sheet_scale_at_least};
 use crate::plotting::arrange::{
     self, AUTO_SCALE_SPARE, AlignEdge, ArrangeResult, DistributeAxis, PaperChange, RotationFit,
     auto_arrange, fit_at_rotation, viewport_content_in_set,
 };
+use crate::plotting::key_plan::reads_round_scale;
 use crate::plotting::layout::{SizeMm, TILING_GUTTER_MM};
 use crate::plotting::sheet_commands::{edit_sheet, edit_sheet_set, edit_viewport};
 use crate::plotting::sheet_set::{SheetSet, Viewport, ViewportKind, drawing_area};
@@ -253,6 +254,10 @@ pub fn drawn_scale(viewport: &Viewport, content: &[Point2]) -> f64 {
     ) * AUTO_SCALE_SPARE;
     if !(needed > 0.0) || !needed.is_finite() {
         return viewport.scale;
+    }
+    // A key plan of a series is drawn at a round scale (key_plan.rs).
+    if reads_round_scale(viewport) {
+        return round_scale_at_least(needed).unwrap_or(viewport.scale);
     }
     sheet_scale_at_least(needed).unwrap_or(viewport.scale)
 }

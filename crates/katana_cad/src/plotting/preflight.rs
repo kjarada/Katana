@@ -37,9 +37,11 @@ use katana_math::cpp;
 use crate::dimension_draw::resolve_dimension_style;
 use crate::document::Document;
 use crate::hatching::resolve_hatch_pattern;
-use crate::plot::{SHEET_SCALES, paper_dimensions, sheet_scale_at_least};
+use crate::plot::{SHEET_SCALES, paper_dimensions, round_scale_at_least, sheet_scale_at_least};
 use crate::plotting::frame::{Frame, SheetFrame, resolve_sheet_frame};
-use crate::plotting::key_plan::{KeyPlanOutline, fit_key_plan, key_plan_outlines, model_placer};
+use crate::plotting::key_plan::{
+    KeyPlanOutline, fit_key_plan, key_plan_outlines_in, model_placer, reads_round_scale,
+};
 use crate::plotting::layout::minimum_size;
 use crate::plotting::legend::{
     LegendMetrics, LegendOptions, PlanResolver, compute_legend, layout_legend,
@@ -451,6 +453,14 @@ fn is_scaled(kind: ViewportKind) -> bool {
             | ViewportKind::LongSection
             | ViewportKind::CrossSections
     )
+}
+
+// A key plan of a series fixed at one of the round scales it fits itself to
+// when automatic (1 : 6500): standard for what it is, a map read rather than
+// measured (key_plan.rs, round_scale_at_least), so not "non-standard".
+fn at_a_round_scale(viewport: &Viewport, scale: f64) -> bool {
+    reads_round_scale(viewport)
+        && round_scale_at_least(scale).is_ok_and(|round| (round - scale).abs() <= 1e-9 * scale)
 }
 
 // A panel set inside a view on purpose (a legend or key plan in a plan's
@@ -1279,7 +1289,12 @@ fn check_plan(
                 None => model_place(plan),
             }
         };
-        outlines = key_plan_outlines(set, place.sheet_index.unwrap_or(0), Some(&placer));
+        outlines = key_plan_outlines_in(
+            set,
+            place.sheet_index.unwrap_or(0),
+            &viewport.series,
+            Some(&placer),
+        );
         if !outlines.is_empty() && (viewport.auto_scale || viewport.auto_centre) {
             let fitted = fit_key_plan(viewport, &outlines, &Box2::default());
             at = PlanWindow {
@@ -2061,6 +2076,7 @@ fn check_viewport(
         } else if !SHEET_SCALES
             .iter()
             .any(|&standard| (standard - scale).abs() <= 1e-9 * standard)
+            && !at_a_round_scale(viewport, scale)
         {
             let above = SHEET_SCALES.iter().position(|&standard| standard > scale);
             let fix = match above {

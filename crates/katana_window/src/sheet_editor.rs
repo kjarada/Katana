@@ -1728,19 +1728,42 @@ impl PanelFields {
 
 /// The Generate Sheets dialog's layouts, in its order: the GENERATE kind each runs, and what the
 /// list says.
-const GENERATE_LAYOUTS: [(&str, &str); 7] = [
+const GENERATE_LAYOUTS: [(&str, &str); 9] = [
     ("fit", "The drawing, fitted (one sheet, or tiles at a set scale)"),
     ("grid", "Tiles over the drawing, with a key plan"),
     ("strips", "Plan strips along an alignment"),
+    ("along", "Plan tiles along an alignment, north up"),
     ("profile", "Plan and profile along an alignment"),
     ("sections", "Cross sections along an alignment"),
     ("frames", "One sheet per imported plot frame"),
     ("register", "Drawing register (cover sheet)"),
+    ("overview", "Overview of a series: its notes and key plan"),
 ];
 
 /// The vertical exaggerations offered for cross sections; Auto fits it to the ground, as an
 /// automatic section view does.
 const EXAGGERATIONS: [f64; 5] = [1.0, 2.0, 5.0, 10.0, 20.0];
+
+/// The emphases a notes view's properties offer (sheetViewportEmphasis): the name VIEW SET
+/// emphasis= stores ("" is plain), and what the list says. The verb takes boxed- in red, blue and
+/// black too; the list offers the two legend boxes an overview uses.
+const NOTE_EMPHASIS_ITEMS: [(&str, &str); 6] = [
+    ("", "Plain"),
+    ("bold", "Bold"),
+    ("warning", "Warning, in red"),
+    ("shaded", "On a grey ground"),
+    ("boxed-magenta", "Boxed in magenta"),
+    ("boxed-green", "Boxed in green"),
+];
+
+/// The north styles a plan's properties offer (sheetViewportNorthStyle): the word VIEW SET
+/// northstyle= takes, and what the list says. "frame" follows the sheet's frame (cad's
+/// sheet_north_style), as a view that never chose one does.
+const NORTH_STYLE_ITEMS: [(&str, &str); 3] = [
+    ("frame", "As the frame"),
+    ("plain", "Plain"),
+    ("mga", "MGA zone and GDA mark"),
+];
 
 fn area_text(area: &Box2) -> String {
     format!(
@@ -1799,6 +1822,9 @@ struct GenerateEnabled {
     snapshot: bool,
     rotate: bool,
     replace: bool,
+    series: bool,
+    hidden: bool,
+    notes: bool,
 }
 
 /// Generate Sheets: every layout and every option GENERATE takes. OK builds the GENERATE line and
@@ -1813,8 +1839,10 @@ struct GenerateEnabled {
 /// sheetGenerateDrawnOnly; the cross sections sheetGenerateNoSections, sheetGenerateEvery with
 /// sheetGenerateInterval, sheetGenerateAtStations with sheetGenerateStations,
 /// sheetGenerateHalfWidth, sheetGenerateRows, sheetGenerateColumns and sheetGenerateVe;
-/// sheetGenerateModel3d, sheetGenerateLegend, sheetGenerateRotate, sheetGenerateReplace; the line
-/// OK runs, sheetGenerateLine; and the buttons sheetGenerateOk and sheetGenerateCancel.
+/// sheetGenerateModel3d, sheetGenerateLegend, sheetGenerateRotate; the series the sheets are of,
+/// sheetGenerateSeries, the layers their plans hide, sheetGenerateHidden, and an overview's
+/// notes, sheetGenerateNotes; sheetGenerateReplace; the line OK runs, sheetGenerateLine; and the
+/// buttons sheetGenerateOk and sheetGenerateCancel.
 pub struct GenerateDialog {
     frame: crate::shell::DialogFrame,
     pub layout: Choice,
@@ -1845,6 +1873,13 @@ pub struct GenerateDialog {
     pub legend: bool,
     pub rotate: bool,
     pub replace: bool,
+    /// The series the sheets are of (series=); empty: none.
+    pub series: String,
+    /// The layers their plans hide, separated by commas (hidden=).
+    pub hidden: String,
+    /// An overview's notes by name, separated by commas (notes=); empty: the default ones the
+    /// customisation offers; "none": none.
+    pub notes: String,
     /// The layout the alignment was last chosen for.
     last_layout: Option<usize>,
 }
@@ -1853,11 +1888,13 @@ pub struct GenerateDialog {
 pub(crate) enum GenerateAnswer {
     Open,
     Cancelled,
-    /// OK: the line, or what is wrong with the choices, and where the new sheets go.
+    /// OK: the line, or what is wrong with the choices, and where the new sheets go: a register
+    /// in front, an overview before the first sheet of its series, the rest after.
     Accepted {
         line: katana_core::Result<String>,
         cover: bool,
         replace: bool,
+        before_series: Option<String>,
     },
 }
 
@@ -1911,6 +1948,9 @@ impl GenerateDialog {
             legend: true,
             rotate: false,
             replace: false,
+            series: String::new(),
+            hidden: String::new(),
+            notes: String::new(),
             last_layout: Some(0),
         }
     }
@@ -1955,7 +1995,7 @@ impl GenerateDialog {
                 self.alignment.index = Some(0);
             } else if self.alignment.index == Some(0)
                 && self.alignments.len() > 1
-                && (k == "strips" || k == "profile" || k == "sections")
+                && (k == "strips" || k == "along" || k == "profile" || k == "sections")
             {
                 self.alignment.index = Some(1);
             }
@@ -1973,10 +2013,12 @@ impl GenerateDialog {
         let fit = k == "fit";
         let grid = k == "grid";
         let strips = k == "strips";
+        let along = k == "along";
         let profile = k == "profile";
         let sections = k == "sections";
         let frames = k == "frames";
         let register = k == "register";
+        let overview = k == "overview";
         let aligned = !self.aligned().is_empty();
         let fixed_strips = strips && self.fixed_scale().is_some();
         let area = (fit && !aligned) || grid;
@@ -1987,9 +2029,9 @@ impl GenerateDialog {
             area,
             corners: area && self.area_choice() == "window",
             scale: !frames && !register,
-            alignment: fit || strips || profile || sections,
-            range: fixed_strips,
-            overlap: grid || fixed_strips,
+            alignment: fit || strips || along || profile || sections,
+            range: fixed_strips || along,
+            overlap: grid || fixed_strips || along,
             key_plan: grid || fixed_strips,
             drawn_only: grid || (fit && !aligned && self.fixed_scale().is_some()),
             // None for a plan's sections, At chainages for a sections layout.
@@ -2003,7 +2045,35 @@ impl GenerateDialog {
             snapshot: fit || profile,
             // Only a plan of an area turns; a strip follows its alignment.
             rotate: fit && !aligned && self.sections == GenerateSections::None,
-            replace: !register,
+            // A register and an overview go in front of sheets; they replace none.
+            replace: !register && !overview,
+            // A register is the whole set's cover, of no series.
+            series: !register,
+            hidden: !register,
+            notes: overview,
+        }
+    }
+
+    /// The layers typed in the Hidden layers box as hidden= takes them: "a,b", the spaces either
+    /// side of each name and the empty names left out.
+    fn hidden_list(&self) -> String {
+        self.hidden
+            .split(',')
+            .map(str::trim)
+            .filter(|layer| !layer.is_empty())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// series= and hidden= as the choices give them, after the layout's own options.
+    fn series_words(&self, words: &mut Vec<String>) {
+        let series = self.series.trim();
+        if !series.is_empty() {
+            words.push(format!("series={}", quoted(series)));
+        }
+        let hidden = self.hidden_list();
+        if !hidden.is_empty() {
+            words.push(format!("hidden={}", quoted(&hidden)));
         }
     }
 
@@ -2013,7 +2083,7 @@ impl GenerateDialog {
         let k = self.kind();
         let mut words = vec![String::from("GENERATE"), String::from(k)];
         let frames = k == "frames";
-        let along = k == "strips" || k == "profile" || k == "sections";
+        let along = k == "strips" || k == "along" || k == "profile" || k == "sections";
         let aligned = self.aligned();
         if !frames {
             words.push(format!(
@@ -2027,7 +2097,39 @@ impl GenerateDialog {
             }));
         }
         words.push(format!("frame={}", if self.frame_on { "on" } else { "off" }));
-        if k == "frames" || k == "register" {
+        if k == "register" {
+            return Ok(words.join(" "));
+        }
+        if k == "overview" {
+            // The series is what an overview is of; the verb refuses one with none, and so does
+            // the dialog, before the line is run.
+            let series = self.series.trim();
+            if series.is_empty() {
+                return Err(katana_core::Error::new(
+                    ErrorCode::InvalidArgument,
+                    "an overview is of a series: name it in Series",
+                ));
+            }
+            words.push(format!("series={}", quoted(series)));
+            words.push(match self.fixed_scale() {
+                Some(fixed) => format!("scale={}", verb_number(fixed)),
+                None => String::from("scale=auto"),
+            });
+            let notes = self.notes.trim();
+            if !notes.is_empty() {
+                words.push(format!("notes={}", quoted(notes)));
+            }
+            let hidden = self.hidden_list();
+            if !hidden.is_empty() {
+                words.push(format!("hidden={}", quoted(&hidden)));
+            }
+            return Ok(words.join(" "));
+        }
+        if frames {
+            self.series_words(&mut words);
+            if self.replace {
+                words.push(String::from("replace=on"));
+            }
             return Ok(words.join(" "));
         }
         let fit = k == "fit";
@@ -2068,6 +2170,16 @@ impl GenerateDialog {
             if let Some(fixed) = fixed {
                 words.push(format!("scale={}", verb_number(fixed)));
             }
+        } else if k == "along" {
+            // North-up tiles are cut at a fixed scale too, and Auto is no tiles at all: the
+            // dialog asks for one rather than give the verb's 500 unasked.
+            let Some(fixed) = fixed else {
+                return Err(katana_core::Error::new(
+                    ErrorCode::InvalidArgument,
+                    "plan tiles along an alignment are cut at a fixed scale: choose one",
+                ));
+            };
+            words.push(format!("scale={}", verb_number(fixed)));
         } else {
             words.push(match fixed {
                 Some(fixed) => format!("scale={}", verb_number(fixed)),
@@ -2075,8 +2187,10 @@ impl GenerateDialog {
             });
         }
         let fixed_strips = k == "strips" && fixed.is_some();
-        if k == "grid" || fixed_strips {
+        if k == "grid" || fixed_strips || k == "along" {
             words.push(format!("overlap={}", verb_number(self.overlap)));
+        }
+        if k == "grid" || fixed_strips {
             words.push(format!("keyplan={}", if self.key_plan { "on" } else { "off" }));
         }
         // Tiles, which an area's plan at a fixed scale may spill onto too: those with nothing
@@ -2084,7 +2198,7 @@ impl GenerateDialog {
         if k == "grid" || (fit && aligned.is_empty() && fixed.is_some()) {
             words.push(format!("empty={}", if self.drawn_only { "off" } else { "on" }));
         }
-        if fixed_strips {
+        if fixed_strips || k == "along" {
             for (text, key) in [(&self.from, "from"), (&self.to, "to")] {
                 if let Some(chainage) = typed_chainage(text, key)? {
                     words.push(format!("{key}={}", verb_number(chainage)));
@@ -2123,6 +2237,7 @@ impl GenerateDialog {
             words.push(format!("columns={}", self.columns));
             words.push(format!("ve={}", self.ve_data()));
         }
+        self.series_words(&mut words);
         if self.replace {
             words.push(String::from("replace=on"));
         }
@@ -2171,7 +2286,9 @@ impl GenerateDialog {
                     **answer = GenerateAnswer::Accepted {
                         line: dialog.build_line(plan_view),
                         cover: k == "register",
-                        replace: dialog.replace,
+                        replace: dialog.replace && k != "overview",
+                        before_series: (k == "overview")
+                            .then(|| String::from(dialog.series.trim())),
                     };
                 }
                 if cancelled {
@@ -2441,6 +2558,56 @@ impl GenerateDialog {
                     .on_hover_text(
                         "Turn the plan when that shows the drawing at a larger scale, or on fewer \
                          sheets, and no further than it needs",
+                    );
+                });
+            });
+            // The series the sheets are of, and the layers their plans hide: a set of two series
+            // has each series' plans hide the other's layers. An overview's notes by name.
+            dialog::labelled(ui, "Series", |ui| {
+                ui.add_enabled_ui(on.series, |ui| {
+                    controls::line_with(
+                        ui,
+                        "sheetGenerateSeries",
+                        &mut self.series,
+                        LineOptions {
+                            placeholder: "none",
+                            ..LineOptions::default()
+                        },
+                    )
+                    .on_hover_text(
+                        "The series the sheets are of, such as utilities or drainage; an \
+                         overview is of the series named here",
+                    );
+                });
+            });
+            dialog::labelled(ui, "Hidden layers", |ui| {
+                ui.add_enabled_ui(on.hidden, |ui| {
+                    controls::line_with(
+                        ui,
+                        "sheetGenerateHidden",
+                        &mut self.hidden,
+                        LineOptions {
+                            placeholder: "e.g. drainage, services/stormwater",
+                            ..LineOptions::default()
+                        },
+                    )
+                    .on_hover_text("Layers the plans hide, separated by commas, sublayers with them");
+                });
+            });
+            dialog::labelled(ui, "Notes", |ui| {
+                ui.add_enabled_ui(on.notes, |ui| {
+                    controls::line_with(
+                        ui,
+                        "sheetGenerateNotes",
+                        &mut self.notes,
+                        LineOptions {
+                            placeholder: "the customisation's overview notes",
+                            ..LineOptions::default()
+                        },
+                    )
+                    .on_hover_text(
+                        "The customisation's sheet notes down the overview's left side, by name \
+                         and separated by commas, top to bottom; none for no notes",
                     );
                 });
             });
@@ -3526,6 +3693,7 @@ impl SheetEditor {
         line: katana_core::Result<String>,
         cover: bool,
         replace: bool,
+        before_series: Option<String>,
     ) {
         let line = match line {
             Ok(line) => line,
@@ -3534,12 +3702,18 @@ impl SheetEditor {
                 return;
             }
         };
-        // Where the new sheets go: a register in front, the rest after the sheets there are, or in
-        // their place.
+        // Where the new sheets go: a register in front, an overview before the first sheet of its
+        // series, the rest after the sheets there are, or in their place.
+        let set = host.document().sheet_set();
         let first = if cover || replace {
             0
+        } else if let Some(series) = before_series {
+            set.sheets
+                .iter()
+                .position(|sheet| sheet.series == series)
+                .unwrap_or(set.sheets.len())
         } else {
-            host.document().sheet_set().sheets.len()
+            set.sheets.len()
         };
         if self.run_line(host, &line).ok && first < host.document().sheet_set().sheets.len() {
             self.set_current_sheet(&*host, first);
@@ -4357,6 +4531,37 @@ impl SheetEditor {
                         self.edit(&id, "EDIT_VIEWPORT", move |e| e.scale_bar = on);
                     }
                 });
+                dialog::labelled(ui, "North style", |ui| {
+                    let items: Vec<String> = NORTH_STYLE_ITEMS
+                        .iter()
+                        .map(|(_, text)| String::from(*text))
+                        .collect();
+                    let stored = v.north_style.map_or("frame", |style| style.name());
+                    let was = NORTH_STYLE_ITEMS
+                        .iter()
+                        .position(|(word, _)| *word == stored)
+                        .unwrap_or(0);
+                    let (chosen, _) =
+                        self.fields.choice(ui, "sheetViewportNorthStyle", &items, Choice::at(was));
+                    if chosen.is_some() {
+                        let picked = self
+                            .fields
+                            .choices
+                            .get("sheetViewportNorthStyle")
+                            .and_then(|choice| choice.index)
+                            .unwrap_or(was);
+                        if picked != was {
+                            self.view_set(&id, &format!("northstyle={}", NORTH_STYLE_ITEMS[picked].0));
+                        }
+                    }
+                });
+                self.fields.tips.insert(
+                    String::from("sheetViewportNorthStyle"),
+                    String::from(
+                        "MGA writes the project's MGA zone and a GDA mark under the arrow, read from \
+                         its coordinate system (Grid North when it is not an MGA zone)",
+                    ),
+                );
                 let automatic = automatic_grid_interval(
                     resolve_plan_viewport_on_sheet(v, &source, set, index).scale,
                 );
@@ -4405,6 +4610,41 @@ impl SheetEditor {
                 ui.scope(|ui| {
                     if controls::button(ui, "sheetViewportApplyText", "Apply text").clicked() {
                         self.edit(&id, "EDIT_VIEWPORT", move |e| e.text = typed);
+                    }
+                });
+                dialog::labelled(ui, "Emphasis", |ui| {
+                    let items: Vec<String> = NOTE_EMPHASIS_ITEMS
+                        .iter()
+                        .map(|(_, text)| String::from(*text))
+                        .collect();
+                    let was = NOTE_EMPHASIS_ITEMS
+                        .iter()
+                        .position(|(stored, _)| *stored == v.emphasis)
+                        .unwrap_or(0);
+                    let (chosen, _) = self.fields.choice(ui, "sheetViewportEmphasis", &items, Choice::at(was));
+                    if chosen.is_some() {
+                        let picked = self
+                            .fields
+                            .choices
+                            .get("sheetViewportEmphasis")
+                            .and_then(|choice| choice.index)
+                            .unwrap_or(was);
+                        if picked != was {
+                            let word = match NOTE_EMPHASIS_ITEMS[picked].0 {
+                                "" => "plain",
+                                stored => stored,
+                            };
+                            self.view_set(&id, &format!("emphasis={word}"));
+                        }
+                    }
+                });
+            }
+            if v.kind == ViewportKind::KeyPlan {
+                dialog::labelled(ui, "Series", |ui| {
+                    if let Some(series) = self.fields.line(ui, "sheetViewportSeries", &v.series, "every sheet")
+                        && series.trim() != v.series
+                    {
+                        self.view_set(&id, &format!("series={}", quoted(series.trim())));
                     }
                 });
             }
@@ -4628,6 +4868,18 @@ impl SheetEditor {
                     .check(ui, "sheetFrameLegend", "Utility legend block", sheet.frame_legend)
                 {
                     edit(&mut self.queued, "EDIT_SHEET", Box::new(move |s: &mut Sheet| s.frame_legend = on));
+                }
+            });
+            // The series the sheet is of, run as the line a person would type.
+            dialog::labelled(ui, "Series", |ui| {
+                if let Some(series) = self.fields.line(ui, "sheetSeries", &sheet.series, "none")
+                    && series.trim() != sheet.series
+                {
+                    self.queued.push(Queued::Line(format!(
+                        "SHEET SET {} series={}",
+                        index + 1,
+                        quoted(series.trim())
+                    )));
                 }
             });
             ui.scope(|ui| {
@@ -5482,7 +5734,8 @@ impl SheetEditor {
                     line,
                     cover,
                     replace,
-                } => self.accept_generate(host, line, cover, replace),
+                    before_series,
+                } => self.accept_generate(host, line, cover, replace, before_series),
             }
         }
         if let Some(mut dialog) = self.hidden_layers.take() {

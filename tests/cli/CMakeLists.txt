@@ -519,7 +519,7 @@ if(KATANA_TEST_CLI)
                     -c "CUSTOMISE BUILTIN" -c "CUSTOMISE RESET")
         set_tests_properties(
             cli.customise_builtin_lists_the_built_ins_and_a_name_makes_one_the_session PROPERTIES
-            PASS_REGULAR_EXPRESSION "Customisation: Katana Standard, 221 linestyles and symbols and 1103 survey code rules, built in${_eol}builtins count=2 default=\"Katana Standard\" active=\"Katana Standard\"${_eol}builtin name=\"Katana Standard\" default=yes active=yes definitions=221 codes=632 rules=1103 source=katana-standard\\.customisation\\.json description=[^\r\n]*${_eol}builtin name=NSW default=no active=no definitions=792 codes=632 rules=1624 source=nsw\\.customisation\\.json description=[^\r\n]*${_eol}used name=NSW default=no definitions=792 codes=632 rules=1624 kept=no${_eol}builtins count=2 default=\"Katana Standard\" active=NSW${_eol}.*reset name=\"Katana Standard\" definitions=221 codes=632 rules=1103 kept=yes"
+            PASS_REGULAR_EXPRESSION "Customisation: Katana Standard, 221 linestyles and symbols and 1103 survey code rules, built in${_eol}builtins count=2 default=\"Katana Standard\" active=\"Katana Standard\"${_eol}builtin name=\"Katana Standard\" default=yes active=yes definitions=221 codes=632 rules=1103 source=katana-standard\\.customisation\\.json description=[^\r\n]*${_eol}builtin name=NSW default=no active=no definitions=792 codes=632 rules=1624 source=nsw\\.customisation\\.json description=[^\r\n]*${_eol}used name=NSW default=no definitions=792 codes=632 rules=1624 kept=no${_eol}labelstyles added=3 kept=0${_eol}builtins count=2 default=\"Katana Standard\" active=NSW${_eol}.*reset name=\"Katana Standard\" definitions=221 codes=632 rules=1103 kept=yes"
             FAIL_REGULAR_EXPRESSION "error")
         # The seam names a built-in, in any letter case: the run starts with
         # it, it is the built-in of the run (the list marks it the default)
@@ -578,7 +578,7 @@ if(KATANA_TEST_CLI)
         set_tests_properties(cli.built_in_kept_cleanup PROPERTIES FIXTURES_SETUP cli_built_in_0)
         set_tests_properties(cli.an_alternate_built_in_kept_is_what_the_next_session_starts_with
             PROPERTIES FIXTURES_REQUIRED cli_built_in_0 FIXTURES_SETUP cli_built_in_1
-            PASS_REGULAR_EXPRESSION "Customisation: Katana Standard, 221 linestyles and symbols and 1103 survey code rules, built in${_eol}.*used name=NSW default=no definitions=792 codes=632 rules=1624 kept=no${_eol}kept file=[^\r\n]*cli-built-in-kept\\.customisation\\.json\"? written=yes name=NSW definitions=792 codes=632 rules=1624 backup=none"
+            PASS_REGULAR_EXPRESSION "Customisation: Katana Standard, 221 linestyles and symbols and 1103 survey code rules, built in${_eol}.*used name=NSW default=no definitions=792 codes=632 rules=1624 kept=no${_eol}labelstyles added=3 kept=0${_eol}kept file=[^\r\n]*cli-built-in-kept\\.customisation\\.json\"? written=yes name=NSW definitions=792 codes=632 rules=1624 backup=none"
             FAIL_REGULAR_EXPRESSION "error")
         set_tests_properties(
             cli.the_session_after_a_kept_alternate_starts_with_it_and_warns_of_nothing PROPERTIES
@@ -653,7 +653,7 @@ if(KATANA_TEST_CLI)
                     -c "SHEETS PAGESETUP frame=nsw_a3_utility_cross_section" -c "SHEETS")
         set_tests_properties(cli.a_customisations_title_frame_is_offered_and_chosen_by_verb
             PROPERTIES
-            PASS_REGULAR_EXPRESSION "frames count=1 set=a3_landscape customisation=\"Katana Standard\"${_eol}frame name=a3_landscape from=default${_eol}used name=NSW [^\r\n]*${_eol}frames count=2 set=a3_landscape customisation=\"NSW\"${_eol}frame name=a3_landscape from=default${_eol}frame name=nsw_a3_utility_cross_section from=customisation${_eol}pagesetup style=colour lineweight=1 dpi=300 pattern=\"[^\"]*\" filepersheet=off frame=nsw_a3_utility_cross_section${_eol}1 sheet${_eol}sheet 1 id=s1 name=\"PLAN\" paper=A3 orientation=landscape frame=nsw_a3_utility_cross_section legendblock=on views=0"
+            PASS_REGULAR_EXPRESSION "frames count=1 set=a3_landscape customisation=\"Katana Standard\"${_eol}frame name=a3_landscape from=default${_eol}used name=NSW [^\r\n]*${_eol}labelstyles added=3 kept=0${_eol}frames count=2 set=a3_landscape customisation=\"NSW\"${_eol}frame name=a3_landscape from=default${_eol}frame name=nsw_a3_utility_cross_section from=customisation${_eol}pagesetup style=colour lineweight=1 dpi=300 pattern=\"[^\"]*\" filepersheet=off frame=nsw_a3_utility_cross_section${_eol}1 sheet${_eol}sheet 1 id=s1 name=\"PLAN\" paper=A3 orientation=landscape frame=nsw_a3_utility_cross_section legendblock=on views=0"
             FAIL_REGULAR_EXPRESSION "error")
         add_test(NAME cli.a_title_frame_the_customisation_does_not_offer_is_refused
             COMMAND ${CMAKE_COMMAND} -E env --unset=KATANA_CUSTOMISATION
@@ -666,6 +666,21 @@ if(KATANA_TEST_CLI)
             PROPERTIES
             PASS_REGULAR_EXPRESSION "error: NotFound: no plot frame of that name is on offer: frame= is on, off or one of a3_landscape \\(SHEETS FRAMES\\)"
             FAIL_REGULAR_EXPRESSION "NEVER REACHED")
+        # The NSW customisation's utility label styles and sheet notes
+        # (docs/customisation.md, "Label styles and sheet notes"): chosen, it
+        # adds its three label styles to the drawing, which had none of them -
+        # LABELSTYLE LIST then lists the services' leader style among them -
+        # and CUSTOMISE NOTE gives a note's text a line a record.
+        add_test(NAME cli.the_nsw_customisation_brings_its_utility_label_styles_and_sheet_notes
+            COMMAND ${CMAKE_COMMAND} -E env --unset=KATANA_CUSTOMISATION
+                    "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                    "KATANA_BUILTIN_CUSTOMISATION=Katana Standard"
+                    ${KATANA_PROGRAM_katana_cli} -c "CUSTOMISE BUILTIN NSW" -c "LABELSTYLE LIST"
+                    -c "CUSTOMISE NOTE plan-warnings")
+        set_tests_properties(
+            cli.the_nsw_customisation_brings_its_utility_label_styles_and_sheet_notes PROPERTIES
+            PASS_REGULAR_EXPRESSION "used name=NSW [^\r\n]*${_eol}labelstyles added=3 kept=0${_eol}.*name=\"NSW Utility Service\" kind=point .*note name=plan-warnings title=\"\" emphasis=\"\" lines=2${_eol}line text=\"NOT ALL PROPERTY CONNECTIONS HAVE BEEN LOCATED\\.\"${_eol}line text=\"ALL UTILITIES ARE QL-B UNLESS OTHERWISE STATED\\.\""
+            FAIL_REGULAR_EXPRESSION "error")
     endif()
     # INFO with an entity's id describes the entity, as the interpreter's
     # INFO does, in a build with the GIS module too: there every INFO was
@@ -908,6 +923,51 @@ if(KATANA_TEST_CLI)
     set_tests_properties(cli.sheets_append_puts_another_sets_sheets_after_these PROPERTIES
         PASS_REGULAR_EXPRESSION "appended 1 sheet from \"[^\"]*cli append set\\.json\": 2.*2 sheets${_eol}sheet 1 id=s1 name=\"COVER\"[^\r\n]*${_eol}sheet 2 id=s2 name=\"NORTH\""
         FAIL_REGULAR_EXPRESSION "error")
+    # North-up tiles along an alignment in a series, and the series' overview
+    # put before them (docs/plotting.md, "Series and their overviews"). The
+    # road (0,0)-(600,450) at 1:500 on A3: a tile holds 173.25 x 112.5 m of
+    # road, so 187.5 m of it (0.6 x 187.5 = 112.5 up), and each tile starts
+    # 10 m back - five tiles. The overview with no notes goes before them as
+    # sheet 1, its key plan the whole 385 x 250 mm tiling area over the five
+    # tiles' 701.5 x 506.75 m: 1:2027 by their height, 2108 with 4% to spare,
+    # a round 1:2250.
+    add_test(NAME cli.generate_along_and_an_overview_lay_out_a_series_with_its_key_plan_first
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "ALIGN NEW ROAD 0,0 600,450"
+                -c "GENERATE along alignment=ROAD scale=500 series=utilities hidden=drainage"
+                -c "GENERATE overview series=utilities notes=none" -c "SHEETS")
+    set_tests_properties(cli.generate_along_and_an_overview_lay_out_a_series_with_its_key_plan_first PROPERTIES
+        PASS_REGULAR_EXPRESSION "generated 5 sheets: 1 to 5.*generated 1 sheet: 1 [(]the overview of series \"utilities\"[)]${_eol}overview series=\"utilities\" notes=0 outlines=5 scale=2250.*6 sheets${_eol}sheet 1 id=s[0-9]+ name=\"UTILITIES OVERVIEW\"[^\r\n]* series=\"utilities\"${_eol}  view id=vp[0-9]+ kind=key_plan scale=auto"
+        FAIL_REGULAR_EXPRESSION "error")
+    # An overview names the customisation's sheet notes it stacks; one the
+    # customisation does not offer is refused by its name, and no sheet is
+    # added.
+    add_test(NAME cli.an_overview_refuses_a_sheet_note_the_customisation_does_not_offer
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "ALIGN NEW ROAD 0,0 600,450"
+                -c "GENERATE along scale=500 series=drainage"
+                -c "GENERATE overview series=drainage notes=no-such-note")
+    set_tests_properties(cli.an_overview_refuses_a_sheet_note_the_customisation_does_not_offer PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: NotFound: the customisation offers no sheet note[^\r\n]*[[]no-such-note[]]"
+        FAIL_REGULAR_EXPRESSION "overview of series")
+    # A plan's north arrow in the MGA style (docs/plotting.md, "The north
+    # arrow"): the reply names the zone and the datum read from the project's
+    # coordinate system - EPSG:7856 is "GDA2020 / MGA zone 56" in the EPSG
+    # register - and a style that is not one is refused, naming the styles.
+    add_test(NAME cli.view_set_northstyle_mga_names_the_projects_mga_zone_and_gda_mark
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "CRS SET EPSG:7856" -c "SHEET NEW PLAN"
+                -c "VIEW ADD 1 plan" -c "VIEW SET vp1 northstyle=mga")
+    set_tests_properties(cli.view_set_northstyle_mga_names_the_projects_mga_zone_and_gda_mark PROPERTIES
+        PASS_REGULAR_EXPRESSION "view id=vp1 kind=plan [^\r\n]* northstyle=mga locked=off${_eol}north view=vp1 style=mga from=view label=\"MGA Zone 56\" datum=\"GDA 2020\""
+        FAIL_REGULAR_EXPRESSION "error")
+    add_test(NAME cli.view_set_refuses_a_north_style_that_is_not_one
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "SHEET NEW PLAN" -c "VIEW ADD 1 plan"
+                -c "VIEW SET vp1 northstyle=foo")
+    set_tests_properties(cli.view_set_refuses_a_north_style_that_is_not_one PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: InvalidArgument: northstyle= is plain, mga or frame"
+        FAIL_REGULAR_EXPRESSION "northstyle=foo locked")
 endif()
 
 # The annotation styles with no window (docs/annotation.md): the lines the
@@ -986,6 +1046,16 @@ if(KATANA_TEST_CLI)
                 -c "LEADER #1 5,5 template=\"IL {=prop.invert - 1.75:.2f} {=prop.material & '-' & prop.class}\"")
     set_tests_properties(cli.a_leader_note_is_worked_out_and_joined_from_attributes PROPERTIES
         PASS_REGULAR_EXPRESSION "created leader id=2 text=\"IL 8.50 PVC-SN8\" associative=yes target=1")
+    # A note that keeps its line when a value is missing: PVC-U cut at its dash, the cover
+    # (not set) falling back to nothing, QL-B written QL.B, and a test that does not hold
+    # adding nothing.
+    add_test(NAME cli.a_leader_note_falls_back_cuts_and_replaces_text_from_attributes
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli} -c "POINT 0,0" -c "SELECT 1"
+                -c "PROP SET material PVC-U" -c "PROP SET quality QL-B"
+                -c "LEADER #1 5,5 template=\"{=before(prop.material, '-') & first(' D' & fixed(prop.cover, 1), '')} {=replace(prop.quality, '-', '.')}{=if(prop.quality = 'QL-A', ' surveyed', '')}\"")
+    set_tests_properties(cli.a_leader_note_falls_back_cuts_and_replaces_text_from_attributes PROPERTIES
+        PASS_REGULAR_EXPRESSION "created leader id=2 text=\"PVC QL\\.B\" associative=yes target=1")
     # What a template can name across the data, and what LEADER FOR would make, made by nothing:
     # the LIST after them finds no leader (the reply of a list of none is empty).
     add_test(NAME cli.leader_attributes_and_a_preview_build_a_template_and_make_nothing

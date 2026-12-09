@@ -117,6 +117,7 @@ const LINE_KEYS: [&str; 10] = [
 const DRAWN_KEYS: &[&str] = &[
     keys::LINE,
     keys::TYPE,
+    keys::ASSET_TYPE,
     keys::QUALITY_LEVEL,
     keys::OWNER,
     keys::MATERIAL,
@@ -129,6 +130,9 @@ const DRAWN_KEYS: &[&str] = &[
     keys::LENGTH,
     keys::FROM,
     keys::TO,
+    keys::DEPTH_MIN,
+    keys::DEPTH_MAX,
+    keys::DEPTHS,
     keys::VERTEX,
     keys::ORDER,
     keys::METHOD,
