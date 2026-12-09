@@ -22,7 +22,8 @@ WSL alone until 2026-11-16, when the owner asked for the Windows build; the
 native suite passes too (`docs/building.md`, "Where it is built").
 
 ```sh
-bash tools/build_visible.sh wsl                          # clippy, build, cargo test, then the runner's whole suite
+bash tools/build_visible.sh wsl release                  # clippy, build, cargo test, then the runner's whole suite (a release)
+bash tools/build_visible.sh wsl build                    # clippy and the build alone: the development run, no tests
 bash tools/build_visible.sh wsl cargo                    # the Rust workspace alone: clippy, build, test
 bash tools/build_visible.sh wsl cargo -p katana_cad      # one crate's tests
 bash tools/build_visible.sh wsl test -R '^qt_'           # the runner's suite only: the window's headless checks

@@ -174,6 +174,25 @@ xvfb-run -a ctest --test-dir ~/katana-build/<checkout>/tests --parallel 14 --out
 They are run by `tools/build_visible.sh`, in a console window the owner
 watches (below, "Show the build"); never type them into Claude's shell.
 
+- **Tests only for a release - the owner's standing instruction (2026-12-09):
+  "run the build with tests only when releasing not when developing because it
+  takes a long time, so when developing just build the app without the tests
+  only when i say release to github we run the tests".**
+  - While developing, a build is `bash tools/build_visible.sh build` (on
+    Windows; `wsl build` in WSL; `build` is also the phase with no argument):
+    Clippy with `-D warnings`, the float-to-text guard, `cargo build` and, on
+    Windows, the staged runtime. No `cargo test`, no `ctest`. Its exit code is
+    the evidence, and the programs it built are what the owner tries.
+  - The whole suite (`bash tools/build_visible.sh release`, the old `all`, and
+    `wsl release`) runs only when the owner says to release to GitHub, or
+    asks in so many words for the tests to run. A one-test run
+    (`cargo ...`, `test ...`) is the same: only when the owner asks.
+  - Tests are still written with the change (section 4); they are run at the
+    release. A commit made during development says "built, tests not run
+    (development build)" in its evidence, never a test count it does not have.
+  - This replaces "the whole suite" wherever sections 2, 6, 7 and 8 ask for it
+    during development; at a release it holds as written.
+
 - **Build once, at the end - the owner's standing instruction (2026-10-13).** A
   build and a suite run take a long time, and a session that keeps running them
   spends its time waiting.
@@ -216,9 +235,14 @@ watches (below, "Show the build"); never type them into Claude's shell.
   `tools/build_visible.sh`:
   - Start it from the checkout or worktree root. It opens the window and
     returns at once:
-    - `bash tools/build_visible.sh wsl` - Clippy, the build, cargo test and the
-      process tests (the whole suite); `bash tools/build_visible.sh` without
-      `wsl` runs the same natively on Windows (logs in `build/windows/`);
+    - `bash tools/build_visible.sh build` (or with no phase) - Clippy and the
+      build, no tests: the run while developing; `wsl build` in WSL;
+    - `bash tools/build_visible.sh wsl release` - Clippy, the build, cargo
+      test and the process tests (the whole suite), for a release only;
+      without `wsl` the same natively on Windows (logs in `build/windows/`);
+    - `bash tools/build_visible.sh update` (`wsl update`) - the toolchain
+      brought up to date, then the build and one program run (below, "Check
+      the toolchain");
     - `bash tools/build_visible.sh wsl cargo [cargo test arguments]` - Clippy,
       the build and cargo test, only the tests named if any (e.g.
       `wsl cargo -p katana_window --test workspace maximis`);
@@ -229,10 +253,14 @@ watches (below, "Show the build"); never type them into Claude's shell.
       rustup's toolchain: Clippy of every crate below the GDAL and PDAL shims
       (`docs/building.md`, "The other targets, compiled here").
   - Then wait with ONE Bash command run with `run_in_background`, which
-    notifies you when the run ends:
+    notifies you when the run ends, or when its window was closed without
+    ending it (an MSYS2 runtime update closes every MSYS2 process, and the
+    status file is never written; 2026-12-09). Run it in MSYS2's bash, where
+    the run's pid in `visible_build.running` means something
+    (`build/windows/` for a Windows run):
 
     ```sh
-    until [ -f build/wsl/visible_build.status ]; do sleep 15; done; cat build/wsl/visible_build.status
+    d=build/wsl; sleep 20; until [ -f $d/visible_build.status ] || ! kill -0 "$(cat $d/visible_build.running 2>/dev/null)" 2>/dev/null; do sleep 15; done; cat $d/visible_build.status 2>/dev/null || echo "exit=closed: the window ended without a status; read the log"
     ```
 
   - Judge the run by the `exit=` in the status file. Read
@@ -255,6 +283,48 @@ watches (below, "Show the build"); never type them into Claude's shell.
 - **Never run two builds in one target directory at once.**
   `tools/build_visible.sh` refuses a second run while one is going in the same
   checkout; wait for the status file before starting another.
+- **Check the toolchain is up to date before every build - the owner's
+  standing instruction (2026-12-09): "always check all packages and
+  toolchaions up to date before building".**
+  - Every `build`, `cargo` and `release` run begins with the check
+    (`== toolchain check` in its window): MSYS2's packages against its mirrors
+    (Katana's own listed by name, the rest counted), rustup's toolchain, the
+    WSL prefix against its pins (`tools/setup_linux_toolchain.py --check`),
+    and the crates `cargo update` would take. It changes nothing, and a check
+    that cannot reach the network says so and lets the build go on.
+  - Read it before reading the build. When the toolchain is out of date,
+    bring it up to date first: `bash tools/build_visible.sh update` (`wsl
+    update` in WSL). That runs `pacman -Syu` (MSYS2 whole, never one package
+    alone: `docs/building.md`, "The packages") and `rustup update`, or in WSL
+    the prefix's install, then the build, then one program run, so a pair of
+    DLLs that do not fit shows up at once. An update of MSYS2's own runtime
+    closes the window before the status file is written; run `update` again.
+    A newer compiler's new Clippy lints are fixed in the same change.
+  - The crates are reported, not taken: a newer release is adopted only when
+    it is at least two weeks old, with the owner's knowledge and its notice
+    (the next point). Tell the owner what the check lists.
+- **A download the organisation's network blocks is fetched through the
+  Hyper-V VM - the owner's standing instruction (2026-12-09): "if cannot get
+  a file due to organisation url block use hyper v vm it should be ok the
+  traffic is open there".** This machine's traffic goes through the
+  organisation's filter, which refuses some hosts: static.crates.io on
+  2026-12-07, rustup's own download (HTTP 403) on 2026-12-09. A 403, a
+  connection reset or a filter's block page in place of a file is that, not
+  a fault in Katana; do not work around it on this machine.
+  - The VM is the owner's Hyper-V guest "Windows 11 dev environment", whose
+    traffic is not filtered. Reach it with PowerShell Direct from an
+    elevated PowerShell (the UAC prompt is the owner's to accept):
+    `$s = New-PSSession -VMName "Windows 11 dev environment" -Credential (Get-Credential)`,
+    download there with `Invoke-Command -Session $s { Invoke-WebRequest ... -OutFile ... }`,
+    then `Copy-Item -FromSession $s <file in the VM> -Destination <here>`.
+    The owner types the credentials; they are never written into a file, a
+    script or a commit.
+  - Check what came back before using it: a crate's SHA-256 against its
+    `checksum` in `Cargo.lock` (then it goes into cargo's cache,
+    `~/.cargo/registry/cache/<index>/`), a pacman package against its
+    signature (`pacman -U` checks it), anything else against its publisher's
+    checksum. A file that does not match is discarded, never used.
+  - Say in the hand-off what was fetched through the VM.
 - **Every crate is pinned in `Cargo.lock`**, at releases at least two
   weeks old, and every cargo run is `--locked`; a new crate is added with the
   owner's knowledge and its notice in `THIRD_PARTY_NOTICES.md`.
@@ -342,9 +412,10 @@ Outstanding: <what this deliberately does not do>
 
 Before handing back:
 
-1. Build Release and run the whole suite (`bash tools/build_visible.sh wsl`,
-   and `bash tools/build_visible.sh` on Windows when the change can differ
-   there).
+1. Build Release (`bash tools/build_visible.sh build`, and `wsl build` when
+   the change can differ there). The whole suite (`release`) runs only when
+   the owner says to release to GitHub (section 3, "Tests only for a
+   release").
 2. Confirm the programs are newer than the sources you changed. A stale
    program still launches.
 3. Tell the owner how to run it, with sample data where that makes the

@@ -13,8 +13,18 @@
 # repository checks - are CTest's, from a CMake project that compiles nothing
 # and runs the programs cargo built (the test runner, docs/building.md).
 #
-#   tools/build_visible.sh [wsl] [all]               clippy, the build, cargo test, then the
-#                                                    runner's whole suite
+#   tools/build_visible.sh [wsl] [build]             clippy and the build, no tests: what a
+#                                                    run during development is (the owner's
+#                                                    instruction of 2026-12-09: the tests run
+#                                                    only for a release to GitHub)
+#   tools/build_visible.sh [wsl] release             clippy, the build, cargo test, then the
+#                                                    runner's whole suite: before a release
+#   tools/build_visible.sh [wsl] all                 the same as release, its older name
+#   tools/build_visible.sh [wsl] update              the toolchain brought up to date (MSYS2
+#                                                    whole, rustup; in WSL the prefix's pinned
+#                                                    set), then the build and one program run.
+#                                                    Every build, cargo and release run first
+#                                                    reports what is out of date (2026-12-09)
 #   tools/build_visible.sh [wsl] cargo [args...]     the Rust workspace alone: clippy, build,
 #                                                    test; with cargo test arguments, only
 #                                                    those tests
@@ -150,9 +160,9 @@ main() {
     # pattern (-R "a|b") as a pipe and a & or ^ as its own.
     arguments="$build/visible_build.args"
 
-    phase="${1:-all}"
+    phase="${1:-build}"
     case "$phase" in
-        all | cargo | test) ;;
+        build | release | all | cargo | test | update) ;;
         targets)
             if [ "$host" = wsl ]; then
                 echo "targets runs on Windows, with rustup's toolchain: tools/build_visible.sh targets" >&2
@@ -160,7 +170,7 @@ main() {
             fi
             ;;
         *)
-            echo "usage: tools/build_visible.sh [wsl] [all | cargo [cargo test arguments...] | test [ctest arguments...]] | targets | close | prune" >&2
+            echo "usage: tools/build_visible.sh [wsl] [build | release | all | update | cargo [cargo test arguments...] | test [ctest arguments...]] | targets | close | prune" >&2
             return 2
             ;;
     esac
@@ -258,8 +268,32 @@ main() {
 steps() {
     local runner="$1" programs="$2" phase="$3"
     shift 3
+    case "$phase" in
+        build | release | all | cargo) toolchain_check ;;
+    esac
     if [ "$phase" = targets ]; then
         target_steps
+        return
+    fi
+    # update: the toolchain brought up to date (MSYS2 whole, rustup; in WSL the
+    # prefix's pinned set), then the build, then a program run once, so an
+    # update whose DLLs do not fit each other is found now (docs/building.md,
+    # "0xC0000139"), not by the owner.
+    if [ "$phase" = update ]; then
+        toolchain_update || return
+        toolchain_check
+        cargo_steps build || return
+        echo "== $programs/katana_cli -c HELP: the programs start"
+        "$programs/katana_cli" -c HELP > /dev/null || {
+            echo "== the updated toolchain built a program that does not start" >&2
+            return 1
+        }
+        return
+    fi
+    # build: clippy and the build alone (with the Windows stage), the run of
+    # every development step; the tests wait for a release.
+    if [ "$phase" = build ]; then
+        cargo_steps build
         return
     fi
     if [ "$phase" = cargo ]; then
@@ -278,7 +312,7 @@ steps() {
         runner_steps "$runner" "$programs" "$@"
         return
     fi
-    # all: the build first, and nothing after a build that failed - a suite run
+    # all (release): the build first, and nothing after a build that failed - a suite run
     # against the programs of an earlier build would answer for code that is not
     # the checkout's. Then both suites, the runner's after a failed cargo test as
     # well, so that one run gives both answers.
@@ -289,6 +323,144 @@ steps() {
         tested=1
     fi
     return "$tested"
+}
+
+# Before every build, whether the toolchain and the crates are the newest they
+# can be: the owner's standing instruction (2026-12-09), "always check all
+# packages and toolchains up to date before building". It reports and changes
+# nothing - `update` applies - and a check that cannot reach the network says
+# so and lets the build go on, since a build offline is still a build.
+# REJECTED: updating on every build, which would move MSYS2 under a feature
+# half done and has once shipped a pair of DLLs that did not fit
+# (docs/building.md, "0xC0000139"); a separate `update`, built and started
+# straight after, keeps an update and its consequences in one run.
+toolchain_check() {
+    echo "== toolchain check (tools/build_visible.sh update applies what is out of date)"
+    if [ -n "${KATANA_LINUX_BUILD:-}" ]; then
+        python3 tools/setup_linux_toolchain.py --check --prefix "$KATANA_TOOLCHAIN" 2>&1 ||
+            echo "== WSL toolchain: out of date: bash tools/build_visible.sh wsl update"
+        crates_check
+        return 0
+    fi
+    # The two network reads side by side (about 40 s one after the other).
+    local msys crates
+    msys="$(mktemp)"
+    crates="$(mktemp)"
+    msys2_check > "$msys" 2>&1 &
+    crates_check > "$crates" 2>&1 &
+    wait
+    cat "$msys"
+    rustup_check
+    cat "$crates"
+    rm -f "$msys" "$crates"
+    return 0
+}
+
+# The MSYS2 packages Katana builds with (docs/building.md, "The packages"; the
+# release job's pacboy line): listed by name when a newer build exists. The
+# rest of MSYS2 is counted, since it is updated whole.
+KATANA_MSYS2_PACKAGES="rust gcc cmake ninja python gdal pdal proj sqlite3 curl nsis"
+
+# MSYS2's packages against its mirrors, read into a database of its own so that
+# the system's stays as it is: a lone `pacman -Sy` followed by one install
+# would mix builds (docs/building.md, "The packages").
+msys2_check() {
+    if ! command -v pacman > /dev/null; then
+        echo "== MSYS2: no pacman on PATH: not checked"
+        return 0
+    fi
+    local db outdated
+    db="$(mktemp -d)"
+    mkdir -p "$db/local"
+    if ! pacman -Sy --dbpath "$db" --logfile /dev/null > /dev/null 2>&1; then
+        echo "== MSYS2: its mirrors could not be read: not checked (a block by the network's filter: the Hyper-V VM, docs/building.md)"
+        rm -rf "$db"
+        return 0
+    fi
+    outdated="$(LC_ALL=C join <(pacman -Q | LC_ALL=C sort -k1,1) \
+        <(pacman -Sl --dbpath "$db" | awk '{ print $2, $3 }' | LC_ALL=C sort -k1,1) |
+        while read -r name have newest; do
+            if [ "$have" != "$newest" ] && [ "$(vercmp "$have" "$newest")" -lt 0 ]; then
+                echo "$name $have -> $newest"
+            fi
+        done)"
+    rm -rf "$db"
+    if [ -z "$outdated" ]; then
+        echo "== MSYS2: every package is the newest build"
+        return 0
+    fi
+    local pattern="^mingw-w64-ucrt-x86_64-($(tr ' ' '|' <<< "$KATANA_MSYS2_PACKAGES")) "
+    echo "== MSYS2: $(wc -l <<< "$outdated") package(s) have a newer build; Katana's own:"
+    grep -E "$pattern" <<< "$outdated" | sed 's/^mingw-w64-ucrt-x86_64-/     /'
+    grep -qE '^(msys2-runtime|pacman) ' <<< "$outdated" &&
+        echo "     and MSYS2's own runtime: the update closes this window once; run it again"
+    # cargo keys every compiled crate on the rustc that built it (Rust has no
+    # stable binary format between versions), so a new compiler rebuilds every
+    # crate once; an unchanged crate is never rebuilt otherwise.
+    grep -qE '^mingw-w64-ucrt-x86_64-rust ' <<< "$outdated" &&
+        echo "     a newer rust: the first build after the update compiles every crate once, then only what changed"
+    return 0
+}
+
+# rustup's toolchain, which only the `targets` phase uses; absent is fine.
+rustup_check() {
+    local rustup
+    for rustup in "$HOME/.cargo/bin/rustup" "$(cygpath -u "${USERPROFILE:-}" 2> /dev/null)/.cargo/bin/rustup"; do
+        if [ -x "$rustup" ] || [ -x "$rustup.exe" ]; then
+            echo "== rustup: $("$rustup" check 2>&1 | tr '\n' ';')"
+            return 0
+        fi
+    done
+}
+
+# The crates: what `cargo update` would take, without taking it. A newer crate
+# is adopted only at two weeks old, with the owner's knowledge, and its notice
+# (section 3 of CLAUDE.md), so this lists and never writes Cargo.lock.
+crates_check() {
+    local results
+    if ! results="$(timeout 180 cargo update --dry-run --manifest-path Cargo.toml 2>&1)"; then
+        echo "== crates: the registry could not be read: not checked (a block by the network's filter: the Hyper-V VM, docs/building.md)"
+        return 0
+    fi
+    local newer
+    newer="$(grep -E '^\s*(Updating|Upgrading|Downgrading|Adding|Removing) ' <<< "$results" | grep -v ' index$')"
+    if [ -z "$newer" ]; then
+        echo "== crates: every one is the newest its requirement allows"
+    else
+        # The count, and by name only those with a newer major release, which
+        # take a change to a Cargo.toml and the owner's word.
+        echo "== crates: $(grep -c '^\s*Updating ' <<< "$newer") newer within their requirements" \
+            "(adopted only at two weeks old, with the owner's knowledge: CLAUDE.md section 3)"
+        grep 'available:' <<< "$newer" | sed 's/^ */     /'
+    fi
+    grep -E 'unchanged dependencies behind latest' <<< "$results" | sed 's/^/     /'
+    return 0
+}
+
+# `update`: on Windows MSYS2 whole (`pacman -Syu`, never one package alone)
+# and rustup's toolchain if there is one; in WSL the prefix's pinned set,
+# installed again when its pins changed. The crates are not updated here.
+toolchain_update() {
+    if [ -n "${KATANA_LINUX_BUILD:-}" ]; then
+        echo "== python3 tools/setup_linux_toolchain.py --prefix $KATANA_TOOLCHAIN"
+        python3 tools/setup_linux_toolchain.py --prefix "$KATANA_TOOLCHAIN"
+        return
+    fi
+    # An update of MSYS2's own runtime closes every MSYS2 process, this window
+    # with it; the status file is then never written: run update again, which
+    # finishes the rest.
+    echo "== pacman -Syu --noconfirm"
+    pacman -Syu --noconfirm || return
+    local rustup
+    for rustup in "$HOME/.cargo/bin/rustup" "$(cygpath -u "${USERPROFILE:-}" 2> /dev/null)/.cargo/bin/rustup"; do
+        if [ -x "$rustup" ] || [ -x "$rustup.exe" ]; then
+            # Only `targets` uses rustup, so a rustup that cannot update (its
+            # download refused with 403 on 2026-12-09) is said, not fatal.
+            echo "== rustup update"
+            "$rustup" update || echo "== rustup could not update (a 403 is the network's filter: fetch through the Hyper-V VM, docs/building.md); only the targets phase uses it"
+            break
+        fi
+    done
 }
 
 # The release builds five targets (.github/workflows/release.yml); this machine runs two of

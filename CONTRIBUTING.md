@@ -92,7 +92,7 @@ not.
   ```
 
   The maintainer runs both, and the tests, through `tools/build_visible.sh`
-  (`bash tools/build_visible.sh wsl`, or without `wsl` natively on
+  (`bash tools/build_visible.sh wsl release`, or without `wsl` natively on
   Windows), in a window of its own.
 - [ ] Judge a build by its exit code, never by filtering its output. Clippy
       runs with `-D warnings`, so a warning is a failure.
@@ -107,7 +107,7 @@ not.
 
   ```sh
   cargo test --release                         # from the checkout's root
-  bash tools/build_visible.sh wsl              # all of it, the maintainer's way (no `wsl` on Windows)
+  bash tools/build_visible.sh wsl release      # all of it, the maintainer's way (no `wsl` on Windows)
   ```
 
   `docs/testing.md` explains each kind of test and how to register one: a

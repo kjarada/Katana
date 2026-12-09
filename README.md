@@ -370,8 +370,9 @@ It needs no display and no GPU: the headless window is drawn on the CPU.
 
 ```sh
 cargo test --release                                # every crate's tests, from the checkout's root
-bash tools/build_visible.sh wsl                     # the maintainer's way, in WSL: clippy, build, cargo test, then the test runner's suite
-bash tools/build_visible.sh                         # the same natively on Windows, in MSYS2 UCRT64
+bash tools/build_visible.sh wsl release             # the maintainer's way, in WSL: clippy, build, cargo test, then the test runner's suite
+bash tools/build_visible.sh release                 # the same natively on Windows, in MSYS2 UCRT64
+bash tools/build_visible.sh                         # clippy and the build alone, no tests: the development run
 bash tools/build_visible.sh wsl test -R '^qt_'      # the runner's window checks only
 ```
 

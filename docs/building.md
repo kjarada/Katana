@@ -57,12 +57,15 @@ it writes a status file (`exit=<code>`), which is what an agent waits for and
 judges the run by, and the window stays open until it is closed.
 
 ```sh
-bash tools/build_visible.sh wsl                 # all: clippy, build, cargo test, the runner's suite
+bash tools/build_visible.sh                     # build (the default): clippy and the build, no tests
+bash tools/build_visible.sh release             # clippy, build, cargo test, the runner's suite (also: all)
+bash tools/build_visible.sh wsl build           # the same phases in WSL
+bash tools/build_visible.sh wsl release         #   ... the whole suite in WSL
+bash tools/build_visible.sh update              # the toolchain brought up to date, then the build (wsl update: WSL's)
 bash tools/build_visible.sh wsl cargo           # the Rust workspace alone: clippy, build, cargo test
 bash tools/build_visible.sh wsl cargo -p katana_cad --test interpreter   # only those cargo tests
 bash tools/build_visible.sh wsl test -R Docs    # the runner's suite only, ctest's arguments after it
-bash tools/build_visible.sh                     # the same phases natively on Windows: all
-bash tools/build_visible.sh cargo               #   ... the Rust workspace alone
+bash tools/build_visible.sh cargo               # natively on Windows: the Rust workspace alone
 bash tools/build_visible.sh test -R '^cli\.'    #   ... the runner's suite only
 bash tools/build_visible.sh targets             # the release's targets this machine cannot run, compiled
 bash tools/build_visible.sh close               # close this checkout's finished windows
@@ -78,6 +81,56 @@ in the same folder with the same arguments, so either works from any shell
 (`build_visible.sh`'s own steps inside WSL, `--inside-wsl`, are left alone).
 Rejected: telling the person to open an MSYS2 shell first, which the
 documentation already said and the shell they had open did not do.
+
+**The tests wait for a release** (the owner's instruction of 2026-12-09: "when
+devloping just build the app without the tests only when i say release to
+github we run the tests"). A whole-suite run takes far longer than the build,
+so `build` became the default phase: Clippy with warnings as errors, the
+float-to-text guard, the build and, on Windows, the staged runtime. `release`
+(the old `all`, still accepted) runs both suites after it. Rejected: keeping
+`all` as the default and asking for `build` by name, which left the slow run
+one forgotten word away.
+
+**The toolchain is checked before every build** (the owner's instruction of
+2026-12-09: "always check all packages and toolchaions up to date before
+building"). `build`, `cargo` and `release` begin with `== toolchain check`:
+MSYS2's packages read against its mirrors into a database of the check's own
+in a temporary folder, so the system's database is not refreshed without an
+install (the partial upgrade "The packages" warns of); Katana's packages are
+named and the rest counted; rustup's toolchain (`rustup check`); in WSL the
+prefix against its pins (`setup_linux_toolchain.py --check`); and the crates
+`cargo update --dry-run` would take, with any newer major release named. The
+MSYS2 and crate reads run side by side, about 20 s. The check changes nothing
+and never fails a build, so a build offline still builds. `update` applies:
+`pacman -Syu --noconfirm` and `rustup update` (in WSL, the prefix's install),
+the build, then `katana_cli -c HELP`, so an update whose DLLs do not fit
+("0xC0000139" below) fails the run that made it. An update that includes
+MSYS2's own runtime closes every MSYS2 process, its window included, before
+the status file is written; `update` run again finishes. The crates are
+never taken by `update`: a newer one is adopted at two weeks old, with the
+owner's knowledge and its notice (`THIRD_PARTY_NOTICES.md`). A newer `rust`
+package makes the first build after it compile every crate, third-party ones
+included, once: cargo's fingerprint of each compiled crate names the rustc
+that built it, and Rust's compiled crates do not carry across compiler
+versions (on 2026-12-09, 1.99.0 to 1.100.1, every crate was rebuilt). Every
+other build compiles only what changed - a crate's source, version, features
+or flags - and the check says when a compiler update is waiting, so its cost
+is seen before `update` is run. Rejected:
+updating on every build, which would move the compiler and GDAL under a
+feature half done, with no run that names the update as the cause.
+
+**A download the organisation's network refuses** (static.crates.io on
+2026-12-07; rustup's self-update, HTTP 403, on 2026-12-09) is fetched in the
+owner's Hyper-V guest "Windows 11 dev environment", whose traffic is not
+filtered (the owner's instruction of 2026-12-09), over PowerShell Direct
+from an elevated PowerShell: `New-PSSession -VMName`, the download inside it,
+`Copy-Item -FromSession` back. What comes back is checked before use: a
+crate's SHA-256 against `Cargo.lock`'s `checksum` before it goes into cargo's
+cache, a pacman package through `pacman -U`'s signature check. The
+credentials are typed by the owner and kept nowhere. Rejected: a proxy
+setting or an exception on this machine, which is the organisation's to
+grant, and a crate vendored into the repository, which the lock file and
+its checksums already make unnecessary.
 
 **Clippy is the one beside the build's cargo.** The script runs the
 `cargo-clippy` in the folder of the `cargo` on `PATH` (`cargo_clippy`), not

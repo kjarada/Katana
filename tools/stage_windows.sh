@@ -46,9 +46,13 @@ if [ "${1:-}" = "--beside" ]; then
     bash "$0" target/release "$stage" >/dev/null
     # Only a DLL that differs is copied: one already in place is left untouched, so a file
     # something else holds open for a moment (a virus scanner reading the DLLs) no longer fails
-    # the run with "Device or resource busy", as it did twice on 2026-12-07.
+    # the run with "Device or resource busy", as it did twice on 2026-12-07. md5sum, not cmp:
+    # cmp is diffutils', which an MSYS2 install need not have (2026-12-09: "cmp: command not
+    # found" for every DLL, each one copied again); md5sum is coreutils', always there.
     for dll in "$stage"/bin/*.dll; do
-        cmp -s "$dll" "target/release/${dll##*/}" || cp -f "$dll" target/release/
+        beside="target/release/${dll##*/}"
+        [ -f "$beside" ] && [ "$(md5sum < "$dll")" = "$(md5sum < "$beside")" ] ||
+            cp -f "$dll" target/release/
     done
     for old in target/release/*.dll; do
         [ -f "$old" ] || continue
