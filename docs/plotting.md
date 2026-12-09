@@ -771,13 +771,25 @@ painter sets text that does not fit smaller, so a note too short is
 smaller, never cut.
 
 `GENERATE overview series=name [notes=a,b,...|none] [scale=auto|n]
-[hidden=...] [paper= orientation= frame=]` puts it BEFORE the first sheet of
+[hidden=...] [alignments=on|off] [paper= orientation= frame=]` puts it BEFORE the first sheet of
 the series, as one step (`GENERATE_SHEETS`), and replies where it went, how
 many notes it has, how many sheets its key plan outlines and the scale that
 comes to headless (`overview series="drainage" notes=3 outlines=5
-scale=3000`), then the sheet. Refused: no `series=`; a series no sheet is of
+scale=3000`), then the sheet. It is drawn on the paper and in the frame of
+the series' first sheet unless `paper=`, `orientation=` or `frame=` says
+otherwise: an overview is the first page of its series (2026-12-09: the
+260825kj overviews came out in the default frame beside plans in the NSW
+one; `sheet_series::an_overview_is_drawn_on_its_series_paper_and_frame_unless_the_line_names_its_own`).
+Refused: no `series=`; a series no sheet is of
 (`NotFound`, naming the set's series); a note the customisation does not
 offer (`NotFound`, naming those it does); `replace=on`.
+
+**Alignments on a plan** (`Viewport::alignments`, `VIEW SET id
+alignments=on|off`, `GENERATE ... alignments=off`; the sheet editor's
+"Alignments drawn" tick). A plan draws the drawing's alignments over it -
+centreline, ticks and name - as a road plan wants; a plan set whose corridor
+only laid the tiles out (UTILITY PLANSET's) turns them off, so no reader
+takes the corridor for a feature. Written in the set's JSON only when off.
 
 **The notes come from the customisation.** `CustomisationState::sheet_notes`
 lists the notes a customisation offers: a name, a title, the text and an
@@ -794,7 +806,9 @@ none. A note is copied onto the sheet, so editing it there edits the sheet's
 copy only, as a frame's text is the sheet's own once placed.
 
 **The notes view** prints what a note needs:
-- its `title` as its heading, underlined; a plain notes view with none still
+- its `title` as its heading, underlined, set smaller (down to the text's
+  smallest) when wider than the view rather than run past its edge (the
+  AS 5488.1 heading did, 2026-12-09); a plain notes view with none still
   says NOTES, an emphasised one with none has no heading (`note_heading`): a
   warning or a legend box is its own words;
 - `emphasis` (`Viewport::emphasis`, `VIEW SET id emphasis=`; `note_look`
@@ -1274,6 +1288,7 @@ View sets one up (`default_viewport`):
 | `tilt=deg` | 3D | 1 to 89 |
 | `north=on\|off`, `scalebar=on\|off` | plan, key plan | |
 | `northstyle=plain\|mga\|frame` | plan, key plan | how the north arrow is drawn; `frame` follows the sheet's frame. The reply adds a `north` record: the style drawn, `from=view` or `from=frame`, and for `mga` the `label=` and `datum=` the project's coordinate system gives ("The north arrow") |
+| `alignments=on\|off` | plan, key plan | whether the drawing's alignments are drawn over it ("Series and their overviews") |
 | `grid=none\|ticks\|crosses\|lines`, `gridinterval=m\|auto` | plan, key plan | the coordinate grid ("The coordinate grid") |
 | `legend=this_sheet\|whole_set\|whole_drawing` (or `scope=`) | legend | what the legend lists ("The smart legend") |
 | `series=name` | key plan | only that series' sheets, "Sheet N", a round scale ("Series and their overviews"); `""` every sheet |

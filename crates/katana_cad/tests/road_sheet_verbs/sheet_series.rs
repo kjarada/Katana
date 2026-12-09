@@ -119,6 +119,24 @@ mod sheet_series {
     use super::*;
 
     #[test]
+    fn an_overview_is_drawn_on_its_series_paper_and_frame_unless_the_line_names_its_own() {
+        let mut s = diagonal_road();
+        offer_notes(&mut s);
+        s.ok("GENERATE along alignment=ROAD scale=500 series=utilities paper=A1 orientation=portrait");
+        s.ok("GENERATE overview series=utilities notes=none");
+        let set = s.set();
+        assert_eq!(set.sheets[0].name, "UTILITIES OVERVIEW");
+        assert_eq!(set.sheets[0].paper, set.sheets[1].paper);
+        assert!(!set.sheets[0].landscape, "portrait, as its plans are");
+        assert_eq!(set.sheets[0].frame, set.sheets[1].frame);
+        // Named on the line, the line's.
+        s.ok("GENERATE overview series=utilities notes=none paper=A3 orientation=landscape");
+        let set = s.set();
+        assert_ne!(set.sheets[0].paper, set.sheets[2].paper);
+        assert!(set.sheets[0].landscape);
+    }
+
+    #[test]
     fn along_tiles_cover_a_straight_diagonal_road_north_up_each_overlapping_the_next_by_ten_metres()
     {
         // A tile holds the road with a twentieth of its sides to spare each
@@ -257,7 +275,7 @@ mod sheet_series {
         assert_eq!(
             s.refused("GENERATE along keyplan=on").message,
             "GENERATE ALONG takes no option keyplan=; it takes paper orientation frame alignment \
-             scale overlap from to series hidden replace"
+             scale overlap from to series hidden alignments replace"
         );
         assert_eq!(
             s.refused("GENERATE along from=400 to=300").message,

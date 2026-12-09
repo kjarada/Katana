@@ -1647,6 +1647,8 @@ impl SheetPainter<'_, '_> {
             annotation_scale: at.scale,
             // Annotation text measured by the fonts it is drawn in, as the C++ measures it.
             raster: Some(Arc::new(CanvasRasterBackend)),
+            // The view's own choice: a plan set laid out along a corridor leaves it out.
+            alignments: viewport.alignments,
             ..PlanPaintOptions::default()
         };
         let drawn = paint_plan(
@@ -2275,11 +2277,19 @@ impl SheetPainter<'_, '_> {
                 words = format!("{}\n{words}", viewport.title);
             }
         } else if !heading.is_empty() {
-            let head = TextStyle {
+            let mut head = TextStyle {
                 cap_mm: NOTE_HEADING_CAP_MM,
                 bold: true,
                 ..TextStyle::default()
             };
+            // A heading wider than the view is set smaller until it fits, as the text below it is,
+            // rather than run past the view's edge (the AS 5488.1 heading did, 2026-12-09).
+            let room = r.width() - 2.0 * NOTE_MARGIN_MM;
+            while text.width_mm(self.canvas.metrics(), &heading, &head) > room
+                && head.cap_mm > NOTE_SMALLEST_CAP_MM
+            {
+                head.cap_mm = katana_math::cpp::max(0.9 * head.cap_mm, NOTE_SMALLEST_CAP_MM);
+            }
             text.draw(
                 &mut *self.canvas,
                 Point2::new(r.min.x + NOTE_MARGIN_MM, r.max.y - 5.0),

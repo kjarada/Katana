@@ -6389,7 +6389,13 @@ Investigation Report, Verify Detections Against Exposures, Clearance of
 Proposed Works, Check Against a Delivery Schema, Regrade Drawn Utilities,
 Export Drawn Utilities as a Schedule (`utilityDraw`, `utilityReport`,
 `utilityVerify`, `utilityClearance`, `utilityCheck`, `utilityRegrade`,
-`utilityWriteSchedule`; N and X were the letters the Survey menu had left).
+`utilityWriteSchedule`; N and X were the letters the Survey menu had left),
+then Make Utility Plan Set... (`utilityPlanSet`, K: P was Point Report's), which
+opens `PlanSetDialog` (`crates/katana_window/src/survey/plan_set_dialog.rs`,
+object name `utilityPlanSetDialog`). `UTILITY PLANSET` without `PREVIEW` is
+taken before the workbench's `run_line`, by the executor's own
+`run_workbench_line`: its lines (cad's `plan_set_lines`) run as a script there,
+each line's job waited for before the next.
 `MainWindow::run_command_line` hands it any line that starts with `UTILITY`,
 before a running tool can take the line for an answer - unless that tool is
 waiting for typed text (`ViewWorkspace::tool_takes_text`: a Text's string, a

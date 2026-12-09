@@ -4562,6 +4562,17 @@ impl SheetEditor {
                          its coordinate system (Grid North when it is not an MGA zone)",
                     ),
                 );
+                field_tick(ui, |ui| {
+                    if let Some(on) = self.fields.check(
+                        ui,
+                        "sheetViewportAlignments",
+                        "Alignments drawn",
+                        v.alignments,
+                    ) {
+                        // One VIEW SET line, logged and undoable as a typed one.
+                        self.view_set(&id, if on { "alignments=on" } else { "alignments=off" });
+                    }
+                });
                 let automatic = automatic_grid_interval(
                     resolve_plan_viewport_on_sheet(v, &source, set, index).scale,
                 );

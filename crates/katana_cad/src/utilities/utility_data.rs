@@ -1064,10 +1064,18 @@ pub struct GeometryServiceOptions {
     /// the service and the vertex. The entity's own utility.* property, where
     /// it has one, wins over a field read so: it is what a person set here.
     pub fields: Vec<(String, String)>,
+    /// DISAGREE=most: a line whose points disagree about an attribute takes
+    /// the value most of them say, and the reply names each such decision;
+    /// a tie is still refused. Off (DISAGREE=refuse, the default): every
+    /// disagreement is refused, for a person to settle.
+    pub most: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GeometryServices {
+    /// With DISAGREE=most, each attribute a line took by the most of its
+    /// points: "line TN#864: utility.diameter 0.1, said by 3 of its 5 points".
+    pub decided: Vec<String>,
     /// In the order drawn: by the id of the entity each was read from.
     pub lines: Vec<UtilityLine>,
     /// lines[i] was read from sources[i].
@@ -1157,6 +1165,30 @@ struct FieldColumn {
 fn field_columns(fields: &[(String, String)]) -> Result<Vec<FieldColumn>> {
     let mut out: Vec<FieldColumn> = Vec::new();
     for (name, property) in fields {
+        // A diameter already in metres, as a field file's PipeDiameter of
+        // 0.375 is: the drawing's own unit, so read as it is. Not a
+        // schedule column (a schedule's is diameter_mm), so FIELDS alone
+        // takes it; one diameter is read, whichever is named.
+        if name.trim().eq_ignore_ascii_case("diameter_m") {
+            if property.is_empty() {
+                return Err(Error::new(
+                    ErrorCode::InvalidArgument,
+                    String::from("FIELDS: diameter_m names no property"),
+                ));
+            }
+            if out.iter().any(|taken| taken.key == keys::DIAMETER) {
+                return Err(Error::new(
+                    ErrorCode::InvalidArgument,
+                    String::from("FIELDS: the diameter given twice (diameter_mm and diameter_m)"),
+                ));
+            }
+            out.push(FieldColumn {
+                column: String::from("diameter_m"),
+                key: String::from(keys::DIAMETER),
+                property: property.clone(),
+            });
+            continue;
+        }
         let Some(column) = sub::utility_csv_column_named(name) else {
             return Err(Error::new(
                 ErrorCode::InvalidArgument,
@@ -1191,6 +1223,12 @@ fn field_columns(fields: &[(String, String)]) -> Result<Vec<FieldColumn>> {
             return Err(Error::new(
                 ErrorCode::InvalidArgument,
                 format!("FIELDS: {} given twice", column.name),
+            ));
+        }
+        if column.name == "diameter_mm" && out.iter().any(|taken| taken.key == keys::DIAMETER) {
+            return Err(Error::new(
+                ErrorCode::InvalidArgument,
+                String::from("FIELDS: the diameter given twice (diameter_mm and diameter_m)"),
             ));
         }
         out.push(FieldColumn {
@@ -1234,11 +1272,23 @@ fn view_of(entity: &Entity, fields: &[FieldColumn]) -> EntityView {
             continue;
         }
         let mut read = value.clone();
-        // A schedule's diameter is millimetres; the drawing's is metres.
-        if field.column == "diameter_mm"
-            && let Some(millimetres) = parse_finite_double(&text)
-        {
-            read = PropertyValue::Real(millimetres / 1000.0);
+        // A schedule's diameter is millimetres; the drawing's is metres. A
+        // diameter_m is metres already, read as a number all the same, so a
+        // "0.375" of text labels as 375. A value that is no number ("-", a
+        // field file's blank) is no diameter.
+        if field.column == "diameter_mm" || field.column == "diameter_m" {
+            let Some(number) = parse_finite_double(&text) else {
+                if field.column == "diameter_m" {
+                    continue;
+                }
+                view.entity.properties.insert(field.key.clone(), read);
+                continue;
+            };
+            read = PropertyValue::Real(if field.column == "diameter_mm" {
+                number / 1000.0
+            } else {
+                number
+            });
         }
         view.entity.properties.insert(field.key.clone(), read);
     }
@@ -1446,9 +1496,12 @@ fn agreed_by_points(
     line: &str,
     run: &Entity,
     points: &[&EntityView],
-) -> std::result::Result<PropertyMap, Vec<String>> {
-    let mut agreed: BTreeMap<String, (PropertyValue, String, EntityId)> = BTreeMap::new();
-    let mut disagreed: BTreeMap<String, String> = BTreeMap::new();
+    most: bool,
+) -> std::result::Result<(PropertyMap, Vec<String>), Vec<String>> {
+    // Each key's values in the order first said: the value, its text, how
+    // many points say it, the first point to.
+    let mut said: BTreeMap<String, Vec<(PropertyValue, String, usize, EntityId)>> =
+        BTreeMap::new();
     for place in run_vertices(run) {
         let Some(point) = points_on(points, place).first().map(|view| &view.entity) else {
             continue;
@@ -1465,34 +1518,49 @@ fn agreed_by_points(
             if text.is_empty() {
                 continue;
             }
-            match agreed.get(key) {
-                None => {
-                    agreed.insert(key.clone(), (value.clone(), text, point.id));
-                }
-                Some((_, said, first)) if *said != text && !disagreed.contains_key(key) => {
-                    disagreed.insert(
-                        key.clone(),
-                        format!(
-                            "line {line}: its points disagree about {key}: #{first} says \
-                             \"{said}\" and #{} says \"{text}\"; put {key} on {} to say which",
-                            point.id,
-                            source_label(run)
-                        ),
-                    );
-                }
-                Some(_) => {}
+            let values = said.entry(key.clone()).or_default();
+            match values.iter_mut().find(|(_, known, _, _)| *known == text) {
+                Some(found) => found.2 += 1,
+                None => values.push((value.clone(), text, 1, point.id)),
             }
         }
     }
-    if !disagreed.is_empty() {
-        return Err(disagreed.into_values().collect());
+    let mut agreed = PropertyMap::new();
+    let mut decided = Vec::new();
+    let mut disagreed = Vec::new();
+    for (key, values) in said {
+        if values.len() == 1 {
+            agreed.insert(key, values[0].0.clone());
+            continue;
+        }
+        let total: usize = values.iter().map(|value| value.2).sum();
+        let best = values.iter().map(|value| value.2).max().unwrap_or(0);
+        let leaders: Vec<_> = values.iter().filter(|value| value.2 == best).collect();
+        if most && leaders.len() == 1 {
+            let (value, text, count, _) = leaders[0];
+            decided.push(format!(
+                "line {line}: {key} {text}, said by {count} of its {total} points"
+            ));
+            agreed.insert(key, value.clone());
+            continue;
+        }
+        let (first, second) = (&values[0], &values[1]);
+        disagreed.push(format!(
+            "line {line}: its points disagree about {key}: #{} says \"{}\" and #{} says \"{}\"{}; \
+             put {key} on {} to say which",
+            first.3,
+            first.1,
+            second.3,
+            second.1,
+            if most { ", as many each" } else { "" },
+            source_label(run)
+        ));
     }
-    Ok(agreed
-        .into_iter()
-        .map(|(key, (value, _, _))| (key, value))
-        .collect())
+    if !disagreed.is_empty() {
+        return Err(disagreed);
+    }
+    Ok((agreed, decided))
 }
-
 // The one refusal for every line whose points disagree, each line's sentences
 // joined, so that a survey's strings are put right in one pass rather than one
 // run of the verb each.
@@ -1665,11 +1733,12 @@ pub fn read_geometry_services(
         // values, which win, and over the options, which fill only what the data does
         // not say. A line whose points disagree is not drawn; the others are still read,
         // to name every such line in the one refusal after the loop.
-        match agreed_by_points(&id, run, &points) {
-            Ok(agreed) => {
+        match agreed_by_points(&id, run, &points, options.most) {
+            Ok((agreed, decided)) => {
                 for (key, value) in agreed {
                     service.insert(key, value);
                 }
+                out.decided.extend(decided);
             }
             Err(sentences) => {
                 disagreements.push(sentences.join("; "));

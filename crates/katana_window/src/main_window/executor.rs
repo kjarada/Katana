@@ -538,6 +538,15 @@ impl Executor {
         {
             return true;
         }
+        // UTILITY PLANSET (not PREVIEW): cad's plan_set works its lines out once; they run here
+        // as a script runs, each through this executor - ONLINE, GIS BUFFER and the interpreter's
+        // verbs alike, logged and undoable as typed.
+        if let Ok(tokens) = CommandInterpreter::tokenize(line)
+            && katana_cad::utilities::plan_set::is_plan_set_run(&tokens)
+        {
+            self.run_plan_set(&tokens);
+            return true;
+        }
         // SURVEY READ, IMPORT, EXPORT and a survey job's verbs: the session's, so every front end
         // reads, imports and re-adjusts by one function and replies alike.
         if is_survey_line(line) {
@@ -884,6 +893,48 @@ impl Executor {
             return;
         }
         self.run_lines(&lines, "", false);
+    }
+
+    /// UTILITY PLANSET's lines (cad's plan_set_lines, with the window's verbs) run as a script,
+    /// stopping at the first refused; what the plan set left out logged first.
+    fn run_plan_set(&mut self, tokens: &[String]) {
+        use katana_cad::utilities::plan_set::{plan_set_lines, plan_set_request};
+        let set = match plan_set_request(&tokens[1..])
+            .and_then(|request| plan_set_lines(&self.document, &request, true))
+        {
+            Ok(set) => set,
+            Err(error) => {
+                self.log_message(&error.describe(), true);
+                return;
+            }
+        };
+        for note in &set.notes {
+            self.log_message(
+                &format!("note text={}", katana_cad::scope_verbs::record_value(note)),
+                false,
+            );
+        }
+        let lines = script_lines(&set.lines.join("\n"));
+        // Each line's job finished before the next line runs, in the window as headless: the
+        // photograph must be there for REFS OPACITY IMAGERY to fade it, and a job that failed
+        // stops the set as a refused line does.
+        let report = run_script_lines(
+            &lines,
+            &mut |line: &str| {
+                let errors = self.log.errors_logged();
+                let mut outcome = self.run_verb_line(line);
+                wait_for_all_jobs(self);
+                if self.log.errors_logged() != errors {
+                    outcome.ok = false;
+                }
+                outcome
+            },
+            ScriptOptions {
+                continue_on_error: false,
+                progress: None,
+            },
+        );
+        self.log_message(&format_script_report("UTILITY PLANSET", &report), !report.ok());
     }
 
     /// MainWindow::runLines: the run, and the record and the reason it stopped, logged. The C++'s

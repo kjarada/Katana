@@ -39,17 +39,21 @@ use katana_entity::leader_values::check_leader_template;
 use katana_math::numerics::{DEG_TO_RAD, RAD_TO_DEG};
 
 use super::{
-    BODY_WIDTH, FOR_ANGLE, FOR_LENGTH, NoteSpread, describe, insert_value_name,
-    leaders_for_line_spread, matched, note_word, plain_word,
+    BODY_WIDTH, FOR_ANGLE, FOR_LENGTH, LeaderAlong, NoteSpread, describe, insert_value_name,
+    leaders_for_line_along, matched, note_word, plain_word,
 };
 use crate::annotation::dialog_support::{TableLook, spin_value, table_look};
 use crate::annotation::form_widgets::{button, check};
 use crate::customisation::scope_filter_widget::WIDGET_WIDTH;
 use crate::customisation::{ScopeChoice, ScopeFilterWidget};
 use crate::dialog_layout as layout;
-use crate::drive::controls::{self, Choice, TextOptions};
+use crate::drive::controls::{self, Choice, SpinRange, TextOptions};
 use crate::shell::dialog;
 use crate::theme::palette;
+
+/// Model metres along a line, for every= and minlength=: 0 is off; a kilometre is more than any
+/// sheet's width at the scales a plan set is drawn at.
+const ALONG_METRES: SpinRange = SpinRange::new(0.0, 1000.0, 5.0, 1).with_suffix(" m");
 
 /// The kinds a saved template is tried as, in order: a label style has a kind, and its template
 /// is checked against what that kind of label offers. Point first: the common values and every
@@ -160,6 +164,11 @@ pub(super) struct TemplateTab {
     pub(super) spread: bool,
     pub(super) angle: f64,
     pub(super) length: f64,
+    /// Model metres, 0 off: a leader each this far along a long line (every=), as a plan set
+    /// labels a main once on each sheet.
+    pub(super) every: f64,
+    /// Model metres, 0 off: lines shorter get none (minlength=).
+    pub(super) min_length: f64,
     check: String,
     check_error: bool,
     attributes: Vec<Vec<String>>,
@@ -188,6 +197,8 @@ impl TemplateTab {
             spread: true,
             angle: spin_value(&FOR_ANGLE, options.angle * RAD_TO_DEG),
             length: spin_value(&FOR_LENGTH, options.length),
+            every: 0.0,
+            min_length: 0.0,
             check: String::new(),
             check_error: false,
             attributes: Vec::new(),
@@ -249,6 +260,8 @@ impl TemplateTab {
             },
             angle: self.angle * DEG_TO_RAD,
             length: self.length,
+            every: (self.every > 0.0).then_some(self.every),
+            min_length: (self.min_length > 0.0).then_some(self.min_length),
             ..LeadersForOptions::default()
         }
     }
@@ -450,12 +463,15 @@ impl TemplateTab {
             note: Some(note),
             ..LeaderChange::default()
         };
-        leaders_for_line_spread(
-            false,
+        leaders_for_line_along(
             &scope,
             &change,
             self.angle,
             self.length,
+            LeaderAlong {
+                every: self.every,
+                min_length: self.min_length,
+            },
             self.spread.then_some(spread),
         )
     }
@@ -684,6 +700,20 @@ impl TemplateTab {
                             "leaderTemplateLength",
                             &mut self.length,
                             FOR_LENGTH,
+                        )
+                        .changed();
+                    });
+                    form.row("A leader every (0: one per line)", |ui| {
+                        changed |=
+                            controls::spin(ui, "leaderTemplateEvery", &mut self.every, ALONG_METRES)
+                                .changed();
+                    });
+                    form.row("Skip lines shorter than", |ui| {
+                        changed |= controls::spin(
+                            ui,
+                            "leaderTemplateMinLength",
+                            &mut self.min_length,
+                            ALONG_METRES,
                         )
                         .changed();
                     });

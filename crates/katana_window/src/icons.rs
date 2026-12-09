@@ -531,6 +531,8 @@ pub enum Icon {
     UtilityCheck,
     UtilityRegrade,
     UtilitySchedule,
+    // UTILITY PLANSET: a sheet the services run across, north up.
+    UtilityPlanSet,
     // The sheet editor's Arrange: a sheet's views and the bright line they are aligned to (it had
     // Annotate's Arrange Leaders').
     SheetArrange,
@@ -538,7 +540,7 @@ pub enum Icon {
 
 /// Every value of Icon, in declaration order, for the contact sheet and for the test that every
 /// icon paints something.
-pub const ALL_ICONS: [Icon; 238] = [
+pub const ALL_ICONS: [Icon; 239] = [
     Icon::New,
     Icon::Open,
     Icon::Save,
@@ -776,6 +778,7 @@ pub const ALL_ICONS: [Icon; 238] = [
     Icon::UtilityCheck,
     Icon::UtilityRegrade,
     Icon::UtilitySchedule,
+    Icon::UtilityPlanSet,
     Icon::SheetArrange,
 ];
 
@@ -1025,6 +1028,7 @@ impl Icon {
             Self::UtilityCheck => "UtilityCheck",
             Self::UtilityRegrade => "UtilityRegrade",
             Self::UtilitySchedule => "UtilitySchedule",
+            Self::UtilityPlanSet => "UtilityPlanSet",
             Self::SheetArrange => "SheetArrange",
         }
     }
@@ -1344,7 +1348,8 @@ impl Icon {
             | Self::UtilityClearance
             | Self::UtilityCheck
             | Self::UtilityRegrade
-            | Self::UtilitySchedule => Discipline::Utilities,
+            | Self::UtilitySchedule
+            | Self::UtilityPlanSet => Discipline::Utilities,
             // Plotting and sheets: output on paper or as a picture.
             Self::Plot
             | Self::Sheets
@@ -4678,6 +4683,16 @@ pub fn paint_icon_weighted(
                 ink.line(7.0, 13.0, 7.0, 21.0, false, FINE);
                 ink.line(3.0, 17.0, 14.5, 17.0, false, FINE);
                 draw_arrow_out(ink);
+            }
+            Icon::UtilityPlanSet => {
+                // A sheet with its title strip, two services running across it, and the north
+                // arrow's tick at the top right: a plan set of the services, north up.
+                ink.stroke(&rounded(2.5, 3.5, 19.0, 17.0, 0.8), false, STROKE);
+                ink.line(2.5, 16.5, 21.5, 16.5, false, FINE);
+                draw_service(ink, 4.0, 15.0, 8.0, false);
+                draw_service(ink, 4.0, 15.0, 12.0, true);
+                ink.line(18.5, 6.0, 18.5, 12.0, true, STROKE);
+                draw_head(ink, 18.5, 6.0, 0.0, -1.0);
             }
             Icon::SheetArrange => {
                 // A sheet, two views of it open at the top, and the bright line their tops are

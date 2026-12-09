@@ -462,7 +462,7 @@ static VERB_TABLE: &[VerbEntry] = &[
         subverb: "",
         prepare: super::refs_verb::prepare_refs,
         usage: concat!(
-            "REFS [LIST] [JSON] | SHOW|HIDE|REMOVE|INFO <ref> | OPACITY <ref> <0..1>\n",
+            "REFS [LIST] [JSON] | SHOW|HIDE|REMOVE|INFO <ref> | OPACITY <ref>|IMAGERY <0..1>\n",
             "          | COLOR <ref> elevation|intensity|classification|rgb|flat\n",
             "          | RENAME <ref> <name> | OVERVIEWS <ref> [levels=2,4,8] CONFIRM | RESTORE\n",
             "          the reference layers - rasters and point clouds - by id or name; the\n",

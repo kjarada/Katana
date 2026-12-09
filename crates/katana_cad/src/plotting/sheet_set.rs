@@ -231,6 +231,11 @@ pub struct Viewport {
     /// Notes: how the text is set - a name note_look reads ("" plain, "bold",
     /// "warning", "shaded", "boxed-magenta" ...), kept as written.
     pub emphasis: String,
+    /// Plan and key plan: the drawing's alignments drawn over it, their
+    /// centrelines, ticks and names, as a road plan wants them. Off for a plan
+    /// set whose alignment only lays the tiles out (a utility investigation's
+    /// corridor), which no reader of the plans should take for a feature.
+    pub alignments: bool,
 }
 
 impl Default for Viewport {
@@ -261,6 +266,7 @@ impl Default for Viewport {
             grid_interval: 0.0,
             series: String::new(),
             emphasis: String::new(),
+            alignments: true,
         }
     }
 }

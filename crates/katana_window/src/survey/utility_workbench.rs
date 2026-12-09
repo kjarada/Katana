@@ -38,6 +38,7 @@ use katana_cad::utilities::utility_verbs::draw_reply_bounds;
 use katana_core::error::make_error;
 use katana_core::{Error, ErrorCode, Result};
 
+use super::plan_set_dialog::{PLAN_SET_DIALOG, PlanSetDialog};
 use super::utility_dialog::{
     UTILITY_TOOL_COUNT, UtilityDialogContext, UtilityExecute, UtilityTool, UtilityToolsDialog,
 };
@@ -140,6 +141,21 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
 /// one dialog.
 const DIALOG: &str = "utilityDialog";
 
+/// Survey > Make Utility Plan Set...: its own dialog (plan_set_dialog), the plan set being one step
+/// of its own rather than a tab of the tools above.
+const PLAN_SET_ACTION: &str = "utilityPlanSet";
+
+fn plan_set_action() -> Action {
+    Action::new(PLAN_SET_ACTION, "Ma&ke Utility Plan Set...")
+        .icon("UtilityPlanSet")
+        .tip(
+            "The drawn services and drainage made a plan set in one step: a note on each run, the \
+             extent outlined, the photograph faded under it, north-up plans of each series along \
+             the job, their overviews and the title block (UTILITY PLANSET)",
+        )
+        .opens(PLAN_SET_DIALOG)
+}
+
 /// What `run_line` keeps between a line and the dialog that asked for it.
 struct LinesState {
     interpret: Option<InterpretFn>,
@@ -234,6 +250,8 @@ pub struct UtilityWorkbench {
     reads_drawing: bool,
     /// The dialog, made the first time it is asked for.
     dialog: Option<UtilityToolsDialog>,
+    /// Make Utility Plan Set's dialog.
+    pub plan_set: PlanSetDialog,
 }
 
 impl UtilityWorkbench {
@@ -242,6 +260,7 @@ impl UtilityWorkbench {
             lines: UtilityLines::new(services.interpret),
             reads_drawing: services.reads_drawing,
             dialog: None,
+            plan_set: PlanSetDialog::new(),
         }
     }
 
@@ -315,6 +334,7 @@ impl Workbench for UtilityWorkbench {
         for entry in &ACTIONS {
             menu = menu.action(tool_action(entry));
         }
+        menu = menu.action(plan_set_action());
         vec![menu]
     }
 
@@ -331,6 +351,10 @@ impl Workbench for UtilityWorkbench {
     }
 
     fn trigger(&mut self, host: &mut dyn Host, name: &str) -> bool {
+        if name == PLAN_SET_ACTION {
+            self.plan_set.show(&*host);
+            return true;
+        }
         let Some(tool) = ACTIONS
             .iter()
             .find(|entry| entry.name == name)
@@ -346,6 +370,7 @@ impl Workbench for UtilityWorkbench {
         if let Some(dialog) = &mut self.dialog {
             dialog.ui(ui, host);
         }
+        self.plan_set.ui(ui, host);
     }
 }
 

@@ -12,6 +12,7 @@
 //! utility_data            tests/cad/utilities/test_utility_data.cpp
 //! utility_geometry        tests/cad/utilities/test_utility_geometry.cpp
 //! utility_verbs           tests/cad/utilities/test_utility_verbs.cpp
+//! utility_plan_set        (Rust only) UTILITY PLANSET's lines
 //! ```
 //!
 //! Each gtest suite is a module inside its file's module, named as
@@ -51,6 +52,7 @@ mod surface_edit_verbs;
 mod surface_verbs;
 mod utility_data;
 mod utility_geometry;
+mod utility_plan_set;
 mod utility_verbs;
 mod volume_verbs;
 

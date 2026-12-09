@@ -1511,6 +1511,8 @@ describing each.
 REFS [LIST] [JSON]
 REFS SHOW|HIDE|REMOVE|INFO <ref>
 REFS OPACITY <ref> <0..1>                     (a raster's)
+REFS OPACITY IMAGERY <0..1>                   (every raster of the imagery role: a plan set's faded photograph)
+REFS REMOVE IMAGERY                           (every raster of the imagery role, "removed rasters=N": a plan set taking its photograph again)
 REFS COLOR <ref> elevation|intensity|classification|rgb|flat   (a point cloud's; COLOUR too)
 REFS RENAME <ref> <name>
 REFS OVERVIEWS <ref> [levels=2,4,8] CONFIRM   (a raster's)

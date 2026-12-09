@@ -9,7 +9,9 @@ a schedule, or from the lines and points a survey or an import left in the
 drawing (`UTILITY DRAW <scope> METHOD ...`) - and grade again, report, check
 and write back as a schedule what is drawn (`UTILITY REPORT`, `VERIFY`,
 `CLEARANCE`, `CHECK`, `DRAW`, `REGRADE`, `SCHEDULE`,
-`docs/subsurface_utilities.md`), change what a scope and a filter
+`docs/subsurface_utilities.md`), make the whole plan set of what is drawn in
+one line (`UTILITY PLANSET`, whose steps the session runs in order; the
+photograph is the window's and is left out here, said so in a `note`), change what a scope and a filter
 take (`MODIFY`, `docs/cad.md`, "Scope and filter"), import and export, and
 save it. The tool that runs commands names each `UTILITY` action and the
 scope words in its description, since that is what a client reads first.

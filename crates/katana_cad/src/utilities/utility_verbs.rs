@@ -592,7 +592,7 @@ fn check(document: &Document, args: &[String], views: ScopeViewProvider<'_>) -> 
 // the value every row of every line in scope would have where the line or the
 // point does not say it itself (read_geometry_services). HEIGHTS says what the
 // geometry's heights are the heights of.
-const GEOMETRY_OPTIONS: [OptionSpec; 12] = [
+const GEOMETRY_OPTIONS: [OptionSpec; 13] = [
     OptionSpec::of(
         "TYPE",
         OptionKind::Word,
@@ -632,6 +632,11 @@ const GEOMETRY_OPTIONS: [OptionSpec; 12] = [
         "FIELDS",
         OptionKind::Word,
         "column=property pairs, comma-separated: type=ASSET_TYPE,method=LOC_METHOD",
+    ),
+    OptionSpec::of(
+        "DISAGREE",
+        OptionKind::Word,
+        "most or refuse: what a line whose points disagree about an attribute takes",
     ),
 ];
 
@@ -698,6 +703,21 @@ fn geometry_service_options(options: &Options) -> Result<GeometryServiceOptions>
         parse_geometry_heights,
         "surface, service or none: what the heights are the heights of",
     )?;
+    let most = read_word(
+        options,
+        "DISAGREE",
+        |word| {
+            if word.eq_ignore_ascii_case("most") {
+                Some(true)
+            } else if word.eq_ignore_ascii_case("refuse") {
+                Some(false)
+            } else {
+                None
+            }
+        },
+        "most or refuse",
+    )?
+    .unwrap_or(false);
     // FIELDS column=property,...: which column each is, read_geometry_services
     // says, by the schedule reader's own names.
     let mut fields = Vec::new();
@@ -740,6 +760,7 @@ fn geometry_service_options(options: &Options) -> Result<GeometryServiceOptions>
         status,
         heights: heights.unwrap_or(GeometryHeights::Surface),
         fields,
+        most,
     })
 }
 
@@ -802,10 +823,12 @@ fn draw_from_geometry(
     let drawing = draw_geometry_services(&services, &drawing_options(&options))?;
     let command = utility_draw_command(document.model(), &drawing);
     document.execute(command)?;
-    Ok(after_first(
-        &format_utility_drawing(&drawing, UTILITIES_DRAWN_RECORD),
-        &record,
-    ))
+    let mut reply = after_first(&format_utility_drawing(&drawing, UTILITIES_DRAWN_RECORD), &record);
+    // What DISAGREE=most chose, a record each, for whoever checks the data.
+    for decided in &services.decided {
+        reply.push_str(&format!("\ndecided text={}", crate::scope_verbs::record_value(decided)));
+    }
+    Ok(reply)
 }
 
 // UTILITY DRAW <schedule.csv> [SPACING <m>] [MINCOVER <m>] [LAYER <prefix>]:
@@ -975,9 +998,10 @@ pub fn run_utility_verb(
         "draw" => draw(document, args, views),
         "regrade" => regrade(document, args, views),
         "schedule" => schedule(document, args, views),
+        "planset" => super::plan_set::plan_set_verb(document, args),
         _ => Err(usage(
-            "UTILITY REPORT | VERIFY | CLEARANCE | CHECK | DRAW | REGRADE | SCHEDULE ... (HELP \
-             UTILITY)",
+            "UTILITY REPORT | VERIFY | CLEARANCE | CHECK | DRAW | REGRADE | SCHEDULE | PLANSET ... \
+             (HELP UTILITY)",
         )),
     }
 }
@@ -1068,7 +1092,7 @@ UTILITY DRAW <scope> [TYPE <type>] [METHOD <method>] [H_UNC <m>] [V_UNC <m>]
           [HEIGHTS surface|service|none] [LEVEL_REF top|centre|invert]
           [PATH detected|exposed|assumed] [OWNER <text>] [MATERIAL <text>]
           [DIAMETER_MM <mm>] [STATUS <status>] [FIELDS column=property,...]
-          [SPACING <m>] [MINCOVER <m>] [LAYER <prefix>]
+          [DISAGREE most|refuse] [SPACING <m>] [MINCOVER <m>] [LAYER <prefix>]
           the surveyed or imported services in the drawing (a coded survey's strings, a .12da,
           DXF, shapefile or IFC file's lines) drawn as a schedule is: each line or open
           polyline in scope a service, named by its code, its vertices the located ones; a
@@ -1079,7 +1103,10 @@ UTILITY DRAW <scope> [TYPE <type>] [METHOD <method>] [H_UNC <m>] [V_UNC <m>]
           name. HEIGHTS says what the heights are: the surface over the service (default),
           the service itself on LEVEL_REF, or none; utility.heights on a point or a line
           says it for that one. FIELDS reads an import's own attributes as the schedule's
-          columns (a shapefile's ASSET_TYPE as type: FIELDS type=ASSET_TYPE,line=ASSET_ID).
+          columns (a shapefile's ASSET_TYPE as type: FIELDS type=ASSET_TYPE,line=ASSET_ID),
+          and diameter_m a diameter already in metres (a field file's PipeDiameter 0.375).
+          DISAGREE most: a line whose points disagree takes what most of them say, each
+          choice a "decided text=" record; a tie, and every disagreement by default, refused.
           A method is needed at every vertex. Draws only what is not drawn already; the
           sources are left as they are.
           Reply: the draw's first record, then the scope's
@@ -1094,6 +1121,19 @@ UTILITY REGRADE <scope> [SPACING <m>] [MINCOVER <m>]
 UTILITY SCHEDULE <out.csv> <scope> [SCHEMA <schema.csv>]
           write the lines in scope as a schedule this reads back as they are: a drawing
           edited in CAD made a deliverable, in the schema's words when SCHEMA is given.
-          Reply: "utilities scheduled path= lines= vertices=", the scope"#,
+          Reply: "utilities scheduled path= lines= vertices=", the scope
+UTILITY PLANSET [services=utilities] [drainage=drainage] [scale=500] [alignment=name]
+          [frame=name] [servicestyle=] [drainagestyle=] [pipestyle=] [every=m] [drainageevery=m]
+          [minlength=m] [extent=m]
+          [imagery=provider|off] [fade=0..1] [overlap=m] [keep=layer,..] [title.<field>=]
+          [PREVIEW]
+          the drawn services and drainage made a plan set, each step the verb it names,
+          run in order: notes on each run (LEADER FOR every= minlength=, the customisation's
+          label styles), the extent outlined (GIS BUFFER), the photograph faded (ONLINE, the
+          window's; REFS OPACITY IMAGERY), a corridor through the services when alignment=
+          names none, north-up plans of each series (GENERATE along), their overviews and
+          the title block; each pipe's size along it (AUTOLABEL, pipestyle=). Defaults at
+          1:scale: every= 0.2 x scale, drainageevery= 0.08 x scale, minlength= 0.01 x scale.
+          PREVIEW lists the lines ("line n= text="), runs none."#,
     )
 }

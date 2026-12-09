@@ -967,6 +967,20 @@ so `BALLOON` or `BALLOON FOR` with no note and `callout=box` or `none` is
 refused rather than make a number that would be given again
 (`leader_edit::a_numbered_balloon_is_a_circle_so_its_number_is_counted`).
 
+**Along a long line** (2026-12-09, for a plan set's mains). `every=<m>` puts
+a leader each so many metres along a line, an arc or an open polyline, spaced
+evenly - the k-th of n at (k + 1/2) L / n, n the length over `every=`
+rounded, at least one - each tip named `Along` its segment, so it follows the
+line. `minlength=<m>` gives a line shorter than that no leader, skipped and
+counted with why, as the stubs into a pit are left to the pit's note. A
+point has no length and is never short. A reference set of utility plans
+labels a main about once on each sheet it crosses, which one leader halfway
+along cannot do; rejected: a leader per segment, which labels every bend.
+The window's Attribute Template tab has the two as **A leader every** and
+**Skip lines shorter than** (`leaderTemplateEvery`,
+`leaderTemplateMinLength`; 0 leaves each out)
+(`leader_scope::every_puts_leaders_evenly_along_a_long_line_and_minlength_skips_a_stub`).
+
 ### Attribute leaders: a template built from the data, then applied
 
 Built on 2026-12-08 at the owner's request for "the attribute leader to have

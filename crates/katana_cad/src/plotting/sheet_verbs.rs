@@ -2197,6 +2197,12 @@ struct GenerateOptions {
     // overview: the customisation's sheet notes by name, as typed; not
     // given: the default names the customisation offers.
     notes: Option<String>,
+    // paper=, orientation= or frame= was given: an overview takes its
+    // series' own paper and frame unless one was.
+    paper_given: bool,
+    // alignments=: whether the generated plans draw the drawing's
+    // alignments; not given, as a new view does (on).
+    alignments: Option<bool>,
     replace: bool,
 }
 
@@ -2206,13 +2212,18 @@ fn generate_keys(kind: &str) -> &'static str {
     match kind {
         "fit" => {
             "paper orientation frame area alignment scale model3d legend interval halfwidth \
-             rotate empty series hidden"
+             rotate empty series hidden alignments"
         }
-        "grid" => "paper orientation frame area scale overlap keyplan empty series hidden",
+        "grid" => {
+            "paper orientation frame area scale overlap keyplan empty series hidden alignments"
+        }
         "strips" => {
-            "paper orientation frame alignment scale overlap from to keyplan series hidden"
+            "paper orientation frame alignment scale overlap from to keyplan series hidden \
+             alignments"
         }
-        "along" => "paper orientation frame alignment scale overlap from to series hidden",
+        "along" => {
+            "paper orientation frame alignment scale overlap from to series hidden alignments"
+        }
         "profile" => {
             "paper orientation frame alignment scale interval halfwidth model3d legend series \
              hidden"
@@ -2223,7 +2234,7 @@ fn generate_keys(kind: &str) -> &'static str {
         }
         "frames" => "frame series hidden",
         "register" => "paper orientation frame",
-        "overview" => "paper orientation frame series notes scale hidden",
+        "overview" => "paper orientation frame series notes scale hidden alignments",
         _ => "",
     }
 }
@@ -2242,6 +2253,7 @@ fn generate_options(kind: &str, args: &[String], frames: &FrameWords) -> Result<
             && takes_key(keys, "orientation")
         {
             o.paper.landscape = landscape;
+            o.paper_given = true;
             continue;
         }
         let Some(option) = option_from(word) else {
@@ -2271,9 +2283,18 @@ fn generate_options(kind: &str, args: &[String], frames: &FrameWords) -> Result<
             ));
         }
         match key {
-            "paper" => o.paper.paper = paper_from(value)?,
-            "orientation" => o.paper.landscape = landscape_from(value)?,
-            "frame" => o.paper.frame = frame_from(value, frames)?,
+            "paper" => {
+                o.paper.paper = paper_from(value)?;
+                o.paper_given = true;
+            }
+            "orientation" => {
+                o.paper.landscape = landscape_from(value)?;
+                o.paper_given = true;
+            }
+            "frame" => {
+                o.paper.frame = frame_from(value, frames)?;
+                o.paper_given = true;
+            }
             "scale" => o.scale = Some(scale_from(value)?),
             "alignment" => o.alignment = String::from(value),
             "area" => o.area = Some(box_from(value, "area=")?),
@@ -2298,6 +2319,7 @@ fn generate_options(kind: &str, args: &[String], frames: &FrameWords) -> Result<
             "rotate" => o.rotate = Some(on_off(value, key)?),
             "empty" => o.empty = Some(on_off(value, key)?),
             "series" => o.series = unescaped(value),
+            "alignments" => o.alignments = Some(on_off(value, key)?),
             "hidden" => {
                 o.hidden = value
                     .split(',')
@@ -2614,7 +2636,7 @@ fn generate_sheets(
 // (LayerOverrides hides a path and all beneath it): a utilities series' plans
 // with the drainage layers hidden, a drainage series' with the rest. A
 // generated key plan of a series outlines that series only.
-fn in_series(sheets: &mut [Sheet], series: &str, hidden: &[String]) {
+fn in_series(sheets: &mut [Sheet], series: &str, hidden: &[String], alignments: Option<bool>) {
     for sheet in sheets.iter_mut() {
         if !series.is_empty() {
             sheet.series = String::from(series);
@@ -2632,6 +2654,11 @@ fn in_series(sheets: &mut [Sheet], series: &str, hidden: &[String]) {
             }
             for layer in hidden {
                 viewport.hidden_layers.hide(layer);
+            }
+            if let Some(alignments) = alignments
+                && matches!(viewport.kind, ViewportKind::Plan | ViewportKind::KeyPlan)
+            {
+                viewport.alignments = alignments;
             }
             if viewport.kind == ViewportKind::KeyPlan && !series.is_empty() {
                 viewport.series = String::from(series);
@@ -2745,14 +2772,28 @@ fn generate_overview(document: &mut Document, o: &GenerateOptions) -> Result<Str
     };
     let notes = overview_notes(document, o.notes.as_deref())?;
     let note_count = notes.len();
+    // The series' own paper and frame unless the line says: an overview is
+    // the first page of its series, drawn in the frame its plans are
+    // (2026-12-09: overviews came out in the default frame beside plans in a
+    // customisation's).
+    let paper = if o.paper_given {
+        o.paper.clone()
+    } else {
+        let sheet = &set.sheets[first];
+        SheetTemplate {
+            paper: sheet.paper,
+            landscape: sheet.landscape,
+            frame: sheet.frame.clone(),
+        }
+    };
     let request = OverviewRequest {
         series: o.series.clone(),
         notes,
         scale: o.scale.flatten(),
-        paper: o.paper.clone(),
+        paper,
     };
     let mut overview = vec![overview_sheet(&request)?];
-    in_series(&mut overview, &o.series, &o.hidden);
+    in_series(&mut overview, &o.series, &o.hidden, o.alignments);
     edit_sheet_set(
         document,
         |set| {
@@ -2860,7 +2901,7 @@ fn generate_verb(
             first.as_str(),
         ));
     }
-    in_series(&mut sheets, &options.series, &options.hidden);
+    in_series(&mut sheets, &options.series, &options.hidden, options.alignments);
     let count = sheets.len();
     let first_new = if options.replace {
         0
@@ -3152,6 +3193,7 @@ VIEW BESTROTATE id              a plan turned to show most, and scaled to fit
            grid=none|ticks|crosses|lines  gridinterval=m|auto (plans and key plans)
            northstyle=plain|mga|frame (plans and key plans: mga writes the project's MGA zone
            and a GDA mark under the arrow, "Grid North" off MGA; frame follows the sheet's frame)
+           alignments=on|off (plans and key plans: the drawing's alignments drawn over them)
            legend=this_sheet|whole_set|whole_drawing (legends)  revisions=n|all (revision
            tables)  series=name (key plans: only that series' sheets, "Sheet N", a round scale)
            emphasis=plain|bold|warning|shaded|boxed-magenta|boxed-green (notes)
@@ -3591,6 +3633,15 @@ pub fn set_viewport_option(
             };
         }
         "locked" | "lock" => edited.locked = on_off(value, name)?,
+        "alignments" => {
+            only_for(
+                viewport,
+                &option,
+                is_plan_like(viewport.kind),
+                "plan and key_plan",
+            )?;
+            edited.alignments = on_off(value, name)?;
+        }
         "title" => edited.title = unescaped(value),
         "text" => {
             only_for(
@@ -3732,8 +3783,8 @@ pub fn set_viewport_option(
                 ErrorCode::InvalidArgument,
                 "no view option of that name; it is rect, scale, centre, rotation, alignment, \
                  from, to, stations, interval, halfwidth, ve, tilt, north, northstyle, scalebar, \
-                 grid, gridinterval, legend, revisions, series, emphasis, locked, title, text, \
-                 hide, show, hidden or file",
+                 grid, gridinterval, legend, revisions, series, emphasis, alignments, locked, \
+                 title, text, hide, show, hidden or file",
                 option.word,
             ));
         }
@@ -4033,6 +4084,9 @@ pub fn describe_viewport(viewport: &Viewport) -> String {
         if let Some(style) = viewport.north_style {
             line.push_str(" northstyle=");
             line.push_str(style.name());
+        }
+        if !viewport.alignments {
+            line.push_str(" alignments=off");
         }
     }
     if kind == ViewportKind::Legend {

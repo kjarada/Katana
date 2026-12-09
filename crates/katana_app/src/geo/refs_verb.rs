@@ -6,8 +6,8 @@
 //!
 //! ```text
 //! REFS [LIST] [JSON]
-//! REFS SHOW|HIDE|REMOVE|INFO <ref>
-//! REFS OPACITY <ref> <0..1>
+//! REFS SHOW|HIDE|REMOVE|INFO <ref>   (REMOVE IMAGERY: every raster of the imagery role)
+//! REFS OPACITY <ref>|IMAGERY <0..1>   (IMAGERY: every raster of the imagery role)
 //! REFS COLOR <ref> elevation|intensity|classification|rgb|flat
 //! REFS RENAME <ref> <name>
 //! REFS OVERVIEWS <ref> [levels=2,4,8] CONFIRM
@@ -30,7 +30,7 @@ use katana_gis::gdal_adapter::describe_crs;
 use katana_gis::processing::{self as gp, ArgValue, DatasetPath, DatasetValue, RunRequest};
 use katana_interop::dataset_info::{DescribeOptions, describe_source, is_virtual_path};
 use katana_interop::reference_data::{
-    parse_reference_record, point_color_mode_from_word, read_reference,
+    RasterRole, parse_reference_record, point_color_mode_from_word, read_reference,
 };
 use katana_interop::{
     PointCloudLayer, RasterOverlay, ReferenceData, ReferenceId, ReferenceLayer, ReferenceSourceKind,
@@ -46,7 +46,7 @@ use super::terrain_verbs::answered_with;
 use crate::import_records::path_text;
 
 const USAGE: &str = "usage: REFS [LIST] [JSON] | REFS SHOW|HIDE|REMOVE|INFO <ref> | REFS OPACITY \
-                     <ref> <0..1> | REFS COLOR <ref> elevation|intensity|classification|rgb|flat \
+                     <ref>|IMAGERY <0..1> | REFS COLOR <ref> elevation|intensity|classification|rgb|flat \
                      | REFS RENAME <ref> <name> | REFS OVERVIEWS <ref> [levels=2,4,8] CONFIRM | \
                      REFS RESTORE";
 
@@ -241,8 +241,34 @@ fn remove(context: &mut Context<'_>, tokens: &Tokens) -> Result<Prepared> {
     if tokens.size() != 3 {
         return Err(Error::new(
             ErrorCode::InvalidArgument,
-            "usage: REFS REMOVE <ref>",
+            "usage: REFS REMOVE <ref>|IMAGERY",
         ));
+    }
+    // REFS REMOVE IMAGERY: every raster of the imagery role, as a plan set
+    // takes its photograph again rather than lay a second under the first.
+    // None is said, not refused. A layer called "imagery" is found by name
+    // first.
+    if equals_ignoring_case(tokens[2].as_bytes(), b"IMAGERY")
+        && find(context.reference, &tokens[2]).is_err()
+    {
+        let ids: Vec<ReferenceId> = context
+            .reference
+            .rasters()
+            .iter()
+            .filter(|raster| raster.role == RasterRole::Imagery)
+            .map(|raster| raster.id)
+            .collect();
+        let mut records = Vec::new();
+        for id in &ids {
+            let name = raster_of(context.reference, *id).name.clone();
+            records.push(format!("removed id={id} kind=raster name={}", value(&name)));
+            context.reference.remove(*id);
+        }
+        if !ids.is_empty() {
+            changed(context);
+        }
+        records.push(format!("removed rasters={}", ids.len()));
+        return Ok(answered_with("REFS REMOVE", lines(&records)));
     }
     let found = match find(context.reference, &tokens[2]) {
         Ok(found) => found,
@@ -314,7 +340,35 @@ fn info(context: &Context<'_>, tokens: &Tokens) -> Result<Prepared> {
 }
 
 fn opacity(context: &mut Context<'_>, tokens: &Tokens) -> Result<Prepared> {
-    let found = target(context, tokens, 4, "REFS OPACITY <ref> <0..1>")?;
+    // REFS OPACITY IMAGERY <0..1>: every raster of the imagery role at once,
+    // as a plan set fades its aerial photograph under the services whatever
+    // the provider named it. A layer of its own called "imagery" is still
+    // found by name first.
+    if tokens.size() == 4
+        && equals_ignoring_case(tokens[2].as_bytes(), b"IMAGERY")
+        && find(context.reference, &tokens[2]).is_err()
+    {
+        let amount = opacity_amount(&tokens[3])?;
+        let ids: Vec<ReferenceId> = context
+            .reference
+            .rasters()
+            .iter()
+            .filter(|raster| raster.role == RasterRole::Imagery)
+            .map(|raster| raster.id)
+            .collect();
+        let mut records = Vec::new();
+        for id in &ids {
+            raster_mut(context.reference, *id).opacity = amount;
+            records.push(Found::Raster(*id).record(context.reference));
+        }
+        if !ids.is_empty() {
+            changed(context);
+        }
+        // None is said, not refused: a set with no photograph has nothing to fade.
+        records.push(format!("faded rasters={}", ids.len()));
+        return Ok(answered_with("REFS OPACITY", lines(&records)));
+    }
+    let found = target(context, tokens, 4, "REFS OPACITY <ref>|IMAGERY <0..1>")?;
     let Found::Raster(id) = found else {
         return Err(make_error(
             ErrorCode::Unsupported,
@@ -322,24 +376,26 @@ fn opacity(context: &mut Context<'_>, tokens: &Tokens) -> Result<Prepared> {
             tokens[2].clone(),
         ));
     };
-    // parse_finite_double refuses NaN, so the range is the C++'s
-    // `amount < 0 || amount > 1` refused.
-    let amount = match parse_finite_double(&tokens[3]) {
-        Some(amount) if (0.0..=1.0).contains(&amount) => amount,
-        _ => {
-            return Err(make_error(
-                ErrorCode::InvalidArgument,
-                "opacity is a number from 0 (clear) to 1 (opaque)",
-                tokens[3].clone(),
-            ));
-        }
-    };
+    let amount = opacity_amount(&tokens[3])?;
     raster_mut(context.reference, id).opacity = amount;
     changed(context);
     Ok(answered_with(
         "REFS OPACITY",
         found.record(context.reference),
     ))
+}
+
+// parse_finite_double refuses NaN, so the range is the C++'s
+// `amount < 0 || amount > 1` refused.
+fn opacity_amount(word: &str) -> Result<f64> {
+    match parse_finite_double(word) {
+        Some(amount) if (0.0..=1.0).contains(&amount) => Ok(amount),
+        _ => Err(make_error(
+            ErrorCode::InvalidArgument,
+            "opacity is a number from 0 (clear) to 1 (opaque)",
+            word,
+        )),
+    }
 }
 
 fn colour(context: &mut Context<'_>, tokens: &Tokens) -> Result<Prepared> {

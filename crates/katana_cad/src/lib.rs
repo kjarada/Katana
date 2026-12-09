@@ -236,6 +236,7 @@ pub mod tools {
     mod terrain_edit;
 }
 pub mod utilities {
+    pub mod plan_set;
     pub mod utility_data;
     pub mod utility_drawing;
     pub mod utility_verbs;

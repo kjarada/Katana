@@ -2353,6 +2353,8 @@ impl CommandInterpreter {
                     "length",
                     "spread",
                     "viewrotation",
+                    "every",
+                    "minlength",
                 ],
             )?;
             let parsed = &subject.args;
@@ -2398,6 +2400,21 @@ impl CommandInterpreter {
             }
             if let Some(value) = parsed.find("viewrotation") {
                 options.view_rotation = number_of(value, "viewrotation")? * DEG_TO_RAD;
+            }
+            // Model metres along a line: a leader each every= (several along a
+            // long main), none for one shorter than minlength=.
+            for (key, slot) in [("every", &mut options.every), ("minlength", &mut options.min_length)] {
+                if let Some(value) = parsed.find(key) {
+                    let metres = number_of(value, key)?;
+                    if !(metres > 0.0 && metres.is_finite()) {
+                        return Err(make_error(
+                            ErrorCode::InvalidArgument,
+                            format!("{key}= is a length along the line, more than nothing, in metres"),
+                            value,
+                        ));
+                    }
+                    *slot = Some(metres);
+                }
             }
             let noun = if balloon { "balloons=" } else { "leaders=" };
             if picked.ids.is_empty() {
@@ -3021,6 +3038,8 @@ Leader    LEADER p p [p...] [text= | template= | labelstyle=] [arrow=closed|open
           entity's attribute
           LEADER FOR id...|<scope> [text=|template=|labelstyle=|preset=] [angle=deg length=mm]
           a leader to each entity, one undo step (a point, mid-line, mid-arc, inside a lot);
+          every=m puts one each m metres along a line, arc or open polyline (spaced evenly,
+          as a plan set labels a main on each sheet); minlength=m skips those shorter;
           PREVIEW says what each would say and makes nothing; spread=on|mm keeps their notes
           apart from each other, from the drawing's leaders and from its words and linework
           LEADER ATTRIBUTES id...|<scope>   every value a template can name across them, with

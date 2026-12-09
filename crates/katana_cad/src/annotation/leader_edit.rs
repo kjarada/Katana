@@ -886,6 +886,16 @@ pub struct LeadersForOptions {
     /// (leader_draw::build_leader_level, whose horizontal it is: the sheet
     /// painter turns the view by minus it). 0 for a view that is not turned.
     pub view_rotation: f64,
+    /// Model metres: a line, arc or open polyline longer than this gets a
+    /// leader each `every` of its length, spaced evenly (the k-th of n at
+    /// (k + 1/2) L / n, n = the length over `every` rounded, at least one), as
+    /// a plan set labels a long main once on each sheet it crosses. None: one,
+    /// halfway along.
+    pub every: Option<f64>,
+    /// Model metres: a line, arc or open polyline shorter than this gets no
+    /// leader (skipped and counted) - the stubs at a pit a plan leaves to the
+    /// pit's own note. None: every length.
+    pub min_length: Option<f64>,
 }
 
 impl Default for LeadersForOptions {
@@ -897,6 +907,8 @@ impl Default for LeadersForOptions {
             balloon: false,
             spread: None,
             view_rotation: 0.0,
+            every: None,
+            min_length: None,
         }
     }
 }
@@ -944,21 +956,36 @@ pub fn leaders_for(
                 format!("id={id}"),
             ));
         };
-        let number = plan
-            .first_number
-            .map(|first| first + changes.add.len() as i64);
-        match leader_for_one(model, target, options, &plan, number, context) {
-            Ok(leader) => changes.add.push(Entity {
-                geometry: Geometry::Leader(leader),
-                layer: attributes.layer.clone(),
-                style: attributes.style.clone(),
-                color: attributes.color,
-                ..Entity::default()
-            }),
+        let places = match leader_places(target, options) {
+            Ok(places) => places,
             Err(why) => {
                 skipped += 1;
                 if first_skip.is_empty() {
                     first_skip = why;
+                }
+                continue;
+            }
+        };
+        for place in places {
+            let number = plan
+                .first_number
+                .map(|first| first + changes.add.len() as i64);
+            match leader_for_one(model, place, options, &plan, number, context) {
+                Ok(leader) => changes.add.push(Entity {
+                    geometry: Geometry::Leader(leader),
+                    layer: attributes.layer.clone(),
+                    style: attributes.style.clone(),
+                    color: attributes.color,
+                    ..Entity::default()
+                }),
+                Err(why) => {
+                    skipped += 1;
+                    if first_skip.is_empty() {
+                        first_skip = why;
+                    }
+                    // The note says nothing about this entity: no more
+                    // places of it will either.
+                    break;
                 }
             }
         }
@@ -1116,24 +1143,114 @@ fn plan_leaders_for(
     })
 }
 
-/// The leader LEADER FOR makes for `target` - numbered `number` when
-/// balloons are - or why it makes none: the entity offers no place, or the
-/// note would say nothing about it.
+/// Where LEADER FOR puts the tips on `target`: its natural place, or with
+/// every= one place each `every` along a line, an arc or an open polyline;
+/// none, with why, for an entity that offers no place or is shorter than
+/// minlength=.
+fn leader_places(
+    target: &Entity,
+    options: &LeadersForOptions,
+) -> std::result::Result<Vec<AnchoredPoint>, String> {
+    let no_place = || {
+        format!(
+            "id={} (a {}) has no place to attach a leader to",
+            target.id,
+            to_string(target.r#type())
+        )
+    };
+    let length = linear_length(target);
+    if let (Some(least), Some(length)) = (options.min_length, length)
+        && length < least
+    {
+        return Err(format!(
+            "id={} (a {}) is {} long, shorter than minlength={}",
+            target.id,
+            to_string(target.r#type()),
+            format_exact_real(length),
+            format_exact_real(least)
+        ));
+    }
+    if let (Some(every), Some(length)) = (options.every, length)
+        && length > every
+    {
+        // At least one; as many as whole every= fit, rounded to the nearest.
+        let count = ((length / every).round() as usize).max(1);
+        let mut places = Vec::with_capacity(count);
+        for k in 0..count {
+            let station = (k as f64 + 0.5) * length / count as f64;
+            let reference = anchor_at_station(target, station).ok_or_else(no_place)?;
+            let point = resolve_anchor(target, &reference).ok_or_else(no_place)?;
+            places.push(AnchoredPoint {
+                point,
+                r#ref: reference,
+            });
+        }
+        return Ok(places);
+    }
+    leader_place_on(target, options.angle)
+        .map(|place| vec![place])
+        .ok_or_else(no_place)
+}
+
+// The length of what LEADER FOR can put several tips along - a line, an arc,
+// an open polyline - and None for everything else (a point has no length to
+// be short of).
+fn linear_length(entity: &Entity) -> Option<f64> {
+    match &entity.geometry {
+        Geometry::Line(line) => Some(line.start.distance_to(line.end)),
+        Geometry::Arc(arc) => Some(arc.length()),
+        Geometry::Polyline(polyline) if !polyline.closed => Some(polyline.length()),
+        Geometry::CurvePolyline(curve) if !curve.closed => Some(curve.length()),
+        _ => None,
+    }
+}
+
+// The place `station` model units along `entity` (one linear_length measures),
+// named as natural_anchor names halfway.
+fn anchor_at_station(entity: &Entity, station: f64) -> Option<AnchorRef> {
+    let mut reference = AnchorRef {
+        entity: entity.id,
+        point: AnchorPoint::Along,
+        ..AnchorRef::default()
+    };
+    match &entity.geometry {
+        Geometry::Line(_) | Geometry::Arc(_) => {
+            let length = linear_length(entity)?;
+            reference.parameter = cpp::clamp(station / length, 0.0, 1.0);
+            Some(reference)
+        }
+        Geometry::Polyline(polyline) => {
+            let v = &polyline.vertices;
+            let mut before = 0.0;
+            for (i, pair) in v.windows(2).enumerate() {
+                let length = pair[0].distance_to(pair[1]);
+                if !polyline.segment(i).is_degenerate()
+                    && (before + length >= station || i + 2 == v.len())
+                {
+                    reference.index = i as u32;
+                    reference.parameter = cpp::clamp((station - before) / length, 0.0, 1.0);
+                    return Some(reference);
+                }
+                before += length;
+            }
+            None
+        }
+        Geometry::CurvePolyline(curve) => nearest_anchor(entity, curve.point_at_station(station)),
+        _ => None,
+    }
+}
+
+/// The leader LEADER FOR makes at `place` (on its target) - numbered `number`
+/// when balloons are - or why it makes none: the note would say nothing
+/// about it.
 fn leader_for_one(
     model: &Model,
-    target: &Entity,
+    place: AnchoredPoint,
     options: &LeadersForOptions,
     plan: &LeadersForPlan,
     number: Option<i64>,
     context: &LeaderContext,
 ) -> std::result::Result<LeaderGeometry, String> {
-    let Some(place) = leader_place_on(target, options.angle) else {
-        return Err(format!(
-            "id={} (a {}) has no place to attach a leader to",
-            target.id,
-            to_string(target.r#type())
-        ));
-    };
     let mut leader = LeaderGeometry {
         vertices: vec![place.point, place.point + plan.to_note],
         tip_ref: place.r#ref,
@@ -1205,23 +1322,43 @@ pub fn preview_leaders_for(
                 format!("id={id}"),
             ));
         };
-        let number = plan.first_number.map(|first| first + preview.made as i64);
-        let mut row = LeaderForPreviewRow {
-            target: id,
-            kind: String::from(to_string(target.r#type())),
-            ..LeaderForPreviewRow::default()
-        };
-        match leader_for_one(model, target, options, &plan, number, context) {
-            Ok(leader) => {
-                row.says = leader_says(model, &leader, context);
-                preview.made += 1;
-            }
+        let places = match leader_places(target, options) {
+            Ok(places) => places,
             Err(why) => {
-                row.skipped = why;
+                preview.rows.push(LeaderForPreviewRow {
+                    target: id,
+                    kind: String::from(to_string(target.r#type())),
+                    skipped: why,
+                    ..LeaderForPreviewRow::default()
+                });
                 preview.skipped += 1;
+                continue;
+            }
+        };
+        for place in places {
+            let number = plan.first_number.map(|first| first + preview.made as i64);
+            let mut row = LeaderForPreviewRow {
+                target: id,
+                kind: String::from(to_string(target.r#type())),
+                ..LeaderForPreviewRow::default()
+            };
+            let said = leader_for_one(model, place, options, &plan, number, context);
+            let stop = said.is_err();
+            match said {
+                Ok(leader) => {
+                    row.says = leader_says(model, &leader, context);
+                    preview.made += 1;
+                }
+                Err(why) => {
+                    row.skipped = why;
+                    preview.skipped += 1;
+                }
+            }
+            preview.rows.push(row);
+            if stop {
+                break;
             }
         }
-        preview.rows.push(row);
     }
     Ok(preview)
 }

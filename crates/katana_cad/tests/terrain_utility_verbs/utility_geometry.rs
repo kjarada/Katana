@@ -741,6 +741,31 @@ mod utility_geometry {
                 && refused.contains("Optus"),
             "{refused}"
         );
+
+        // DISAGREE=most: each string takes what two of its three shots say (Telstra), the
+        // choice said; a tie is still refused.
+        let most = GeometryServiceOptions {
+            most: true,
+            ..options.clone()
+        };
+        let taken = must(read_geometry_services(session.document.model(), &scope, &most));
+        assert_eq!(taken.lines.len(), 2);
+        assert!(taken.lines.iter().all(|line| line.attributes.owner == "Telstra"));
+        assert_eq!(
+            taken.decided,
+            vec![
+                String::from("line TN1: utility.owner Telstra, said by 2 of its 3 points"),
+                String::from("line TN2: utility.owner Telstra, said by 2 of its 3 points"),
+            ]
+        );
+        // A third owner on TN1's middle shot: one each, no most.
+        session.ok(&format!("SELECT {}", last - 5));
+        session.ok("PROP SET AssetOwner Ausgrid");
+        let tie = match read_geometry_services(session.document.model(), &scope, &most) {
+            Ok(_) => panic!("a tie is refused"),
+            Err(error) => error.message,
+        };
+        assert!(tie.contains("as many each"), "{tie}");
     }
 
     #[test]
@@ -1312,6 +1337,49 @@ mod utility_geometry {
         assert!(contains(
             &refusal("type="),
             "FIELDS: type names no property"
+        ));
+        assert_eq!(session.steps(), steps);
+    }
+
+    #[test]
+    fn fields_take_a_diameter_in_metres_as_it_is_and_a_dash_as_none() {
+        // A field file records a pipe's diameter in metres (PipeDiameter
+        // 0.375), and "-" where it has none.
+        let mut session = Session::default();
+        session.ok("LAYER NEW field");
+        for (y, diameter) in [(0.0, text("0.375")), (20.0, text("-"))] {
+            string(
+                &mut session,
+                "field",
+                vec![p(0.0, y), p(10.0, y)],
+                &[],
+                props(vec![("PipeDiameter", diameter)]),
+                false,
+            );
+        }
+        session.ok("UTILITY DRAW LAYERS field TYPE stormwater METHOD records FIELDS diameter_m=PipeDiameter");
+        let mut diameters: Vec<String> = Vec::new();
+        session.document.model().entities.for_each(|entity| {
+            if entity.r#type() == EntityType::Point && entity.layer.ends_with("/points") {
+                diameters.push(
+                    entity
+                        .properties
+                        .get(keys::DIAMETER)
+                        .map_or_else(|| String::from("(absent)"), property_to_string),
+                );
+            }
+        });
+        diameters.sort();
+        diameters.dedup();
+        // 0.375 m stays 0.375 m (diameter_mm would have made it 0.000375).
+        assert_eq!(diameters, ["(absent)", "0.375"]);
+
+        let steps = session.steps();
+        assert!(contains(
+            &session
+                .refused("UTILITY DRAW LAYERS field METHOD records FIELDS diameter_m=A,diameter_mm=B")
+                .describe(),
+            "FIELDS: the diameter given twice"
         ));
         assert_eq!(session.steps(), steps);
     }

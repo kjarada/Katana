@@ -370,6 +370,7 @@ pub mod plotting {
 
 pub mod survey {
     // UT
+    pub mod plan_set_dialog;
     pub mod utility_dialog;
     pub mod utility_workbench;
     // SV

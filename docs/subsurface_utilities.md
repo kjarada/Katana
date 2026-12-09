@@ -715,7 +715,23 @@ pipes - heights and all, since every import writes them one way
   (`subsurface::utility_csv_column_named`, the schedule reader's own lookup), so
   `LocateMethod=LOC_METHOD` and a delivery schema's own attributes
   (`AssetFeature=FEAT`) read as they would in a schedule; `diameter_mm` is
-  millimetres, as the schedule's is. A property a person set in Katana
+  millimetres, as the schedule's is, and `diameter_m` is a diameter already
+  in metres - a field file's `PipeDiameter` of 0.375 - read as it is, so a
+  note says "Ø375mm" (2026-12-09: the 260825kj field file's pipes could not be
+  given their size before; `diameter_mm` made 0.375 m a 0.375 mm pipe). Not
+  a schedule column, so `FIELDS` alone takes it; a value that is no number
+  (a field file's `-`) is no diameter, and the two together are refused
+  (`utility_geometry::fields_take_a_diameter_in_metres_as_it_is_and_a_dash_as_none`).
+- **`DISAGREE most`** settles a line whose points disagree about an
+  attribute by what most of them say, each choice a `decided text="line
+  TN#864: utility.diameter 0.1, said by 3 of its 5 points"` record in the
+  reply, so whoever checks the data sees every one; a tie is refused as
+  before, and so is every disagreement without it (`refuse`, the default).
+  The 260825kj field file had three such strings, each a shot or two
+  recording another conduit's size; settling them one `PROP SET` at a time
+  is still the way when the minority is right
+  (`utility_geometry::a_strings_attributes_are_what_its_points_all_say_and_points_that_disagree_are_refused`).
+  A property a person set in Katana
   (`utility.owner`) wins over a field read so. `easting` and `northing` are
   refused (the geometry is where the service is), and so is `size`, whose
   `W x H` reading is the schedule reader's alone.
@@ -864,7 +880,8 @@ Survey > Subsurface Utilities (AS 5488) has an item for each tool: Draw
 Utility Schedule, Utility Investigation Report, Verify Detections Against
 Exposures, Clearance of Proposed Works, Check Against a Delivery Schema,
 Regrade Drawn Utilities and Export Drawn Utilities as a Schedule. Each opens
-the same dialog on its own tab. The dialog has one field for each option the
+the same dialog on its own tab; Make Utility Plan Set... opens a dialog of its
+own ("A plan set in one step", below). The dialog has one field for each option the
 verb takes - the detected spacing and minimum cover shared by Draw, Report and
 Regrade, as `SPACING` and `MINCOVER` are, and on Draw of what is drawn the
 group "Drawn geometry as services" for the options above - shows the exact `UTILITY` line it
@@ -893,7 +910,99 @@ Subsurface Utilities") describes how it is built. File > Export IFC takes a sche
 schema too, and its preview shows each service's graded segments by the class
 they are written as (`docs/ifc.md`, "In the window").
 
+## A plan set in one step
+
+`UTILITY PLANSET` makes a utility investigation's deliverable from what
+`UTILITY DRAW` drew, as the reference set the owner supplied (2026-12-09,
+66 A3 sheets) lays one out: the services and the drainage as two series of
+north-up plans along the job, each series opened by its overview - the
+customisation's notes down the left, a key plan of "Sheet N" tiles at a round
+scale - a three-line note on each run, the extent of the investigation in
+magenta, the aerial photograph faded under it, an MGA north arrow and the
+title block.
+
+```text
+UTILITY PLANSET [services=utilities] [drainage=drainage] [scale=500] [alignment=name]
+                [frame=name] [servicestyle=] [drainagestyle=] [pipestyle=] [every=m]
+                [drainageevery=m] [minlength=m] [extent=m] [imagery=provider|off]
+                [fade=0..1] [overlap=m] [keep=a,b]
+                [title.<field>=value] [PREVIEW]
+```
+
+It is the lines a person would type, worked out once from the drawing
+(`crates/katana_cad/src/utilities/plan_set.rs`, `plan_set_lines`) and run in
+order by the front end's own executor - `katana_cli` and `katana_mcp`
+through the session's line runner, the window as a script whose every line's
+job finishes before the next. So each step is the verb it names, logged and
+undoable as if typed, and refused in its own words; `PREVIEW` lists them
+(`line n= text=`) and runs none:
+
+1. `ANNOSCALE` at the plans' scale, then the notes: `LEADER FOR` each series'
+   runs with the customisation's label style ("NSW Utility Service", "NSW
+   Drainage Pipe" by default), `callout=box`, one each `every=` metres along
+   a run and none on a run shorter than `minlength=` (0.2 and 0.01 of the
+   scale: 100 m and 5 m at 1:500, about once on each sheet a main crosses,
+   as the reference labels them, and nothing on the stubs into pits), kept
+   apart (`spread=on`), on `annotation/<series>` so each series' plans can
+   hide the other's. The drainage is noted more often (`drainageevery=`,
+   0.08 of the scale, 40 m at 1:500: about once between most pits, as the
+   reference's drainage plans are), and each pipe's size is written along it
+   ("375 Ø") by an auto-label rule, `planset-pipes`, with the
+   customisation's segment style ("NSW Pipe Diameter"; `pipestyle=`). Made
+   again, the set replaces the notes, labels and rule it made.
+2. The extent: the runs buffered `extent=` metres each side and dissolved
+   (`GIS BUFFER ... TO LAYER extent/investigation`), magenta.
+3. The photograph, in the window: `REFS REMOVE IMAGERY` (a set made again
+   takes its photograph again rather than lay a second under the first), then
+   `ONLINE IMPORT <imagery>` over the runs and
+   half a tile round them, then `REFS OPACITY IMAGERY <fade>`, faded so the
+   services read first, as the reference's photograph is: 0.45 by default,
+   measured - the reference's photograph is a mean grey of 164 to 168 of 255
+   under its services, the NSW imagery at 0.45 about the same (0.55 gave
+   158). Headless it is
+   left out and the reply says so (ONLINE is the window's).
+4. The corridor: `alignment=`, or a straight one through the runs' principal
+   axis, five metres past the last (`corridor_through`), named `planset`.
+5. `GENERATE along` for each series (`docs/plotting.md`, "Series and their
+   overviews"), `alignments=off` so the corridor that only laid the tiles out
+   is not drawn on them, hiding every top-level layer that is not the
+   series' own or its notes' - the survey's source strings, ground detail
+   and points - and the other series; then `GENERATE overview` of each, which
+   shows both series and the extent without the notes, in the series' frame.
+6. `TITLEBLOCK <field> <value>` for each `title.<field>=` (`project1` to
+   `project4` are the NSW frame's LGA, address, address details and purpose
+   lines; `setnumber` its drawing set number).
+
+In the window it is **Survey > Make Utility Plan Set...** (`utilityPlanSet`),
+whose dialog (`crates/katana_window/src/survey/plan_set_dialog.rs`) builds the
+line from its fields (`plan_set_line`), previews it and runs it; with the NSW
+customisation in use it offers the NSW photograph first. An agent has it
+through `katana_run_commands`, the same line.
+
+Rejected: one command inside the interpreter doing every step, which cannot
+reach GDAL's buffer or the window's providers and would be a second
+implementation of each verb; a script template, which knows nothing of the
+drawing's layers, extent or corridor.
+
+Held by `crates/katana_cad/tests/terrain_utility_verbs/utility_plan_set.rs`
+(the lines, the refusals, the corridor, PREVIEW running nothing), and run
+whole on the 260825kj field file (`build/ut_260825kj`, the session that made
+it).
+
 ## Not done
+
+- `UTILITY PLANSET`, compared with the reference set (2026-12-09):
+  - a note whose run lies near a plan's edge can be cut by the edge: the notes
+    are placed and kept apart in the drawing, once, not per sheet;
+  - a note left of its tip has its lines set to the right, where the
+    reference's boxes are set left either way;
+  - the drainage is drawn in the stormwater colour, green, where the
+    reference's NSW plans draw it blue: the type colours are the drawing's
+    (UTILITY DRAW), not the customisation's;
+  - pits are drawn as their survey points, not as the reference's square pit
+    symbols with "375 Dia" at each pipe entering;
+  - a corridor that bends is one straight line unless `alignment=` names one;
+  - the sheets' tiles are north-up and do not turn to follow a diagonal job.
 
 - A service drawn from the drawing does not follow its survey: a string
   moved after the draw leaves the service where it was drawn. Move the

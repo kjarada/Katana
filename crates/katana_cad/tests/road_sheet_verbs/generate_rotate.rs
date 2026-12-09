@@ -252,7 +252,7 @@ mod generate_rotate {
         assert_eq!(
             s.refused("GENERATE grid scale=500 rotate=on").message,
             "GENERATE GRID takes no option rotate=; it takes paper orientation frame area scale \
-             overlap keyplan empty series hidden replace"
+             overlap keyplan empty series hidden alignments replace"
         );
         assert!(s.set().sheets.is_empty());
         assert_eq!(s.steps(), steps);

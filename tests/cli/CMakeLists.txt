@@ -1353,6 +1353,23 @@ if(KATANA_TEST_CLI)
                 -c "UTILITY DRAW DRAWING FIELDS line=ASSET_ID,point=PT_ID")
     set_tests_properties(cli.utility_draw_of_geometry_refused_fails_the_script PROPERTIES
         WILL_FAIL TRUE)
+    # UTILITY PLANSET runs its lines through the session one by one (docs/
+    # subsurface_utilities.md, "A plan set in one step"): the services drawn from
+    # the import, a label style for their notes, then the set - notes, the extent
+    # by GDAL's buffer, a corridor, the plans and the overview - with no drainage
+    # drawn said in a note, and no photograph asked for.
+    add_test(NAME cli.utility_planset_makes_the_notes_extent_plans_and_overview_of_what_is_drawn
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${KATANA_RUNTIME_BIN};$ENV{PATH}"
+                ${KATANA_PROGRAM_katana_cli}
+                -c "IMPORT \"${_utilities}/located_services.geojson\""
+                -c "UTILITY DRAW DRAWING FIELDS ${_located_fields}"
+                -c "LABELSTYLE NEW svc kind=point text={prop.utility.owner}"
+                -c "UTILITY PLANSET servicestyle=svc imagery=off title.setnumber=DS-1"
+                -c "SHEETS LIST")
+    set_tests_properties(cli.utility_planset_makes_the_notes_extent_plans_and_overview_of_what_is_drawn
+        PROPERTIES PASS_REGULAR_EXPRESSION
+        "note text=\"no drainage is drawn under drainage: the set has the services' series only\".*planset line n=1 text=\"ANNOSCALE 500\".*GIS BUFFER LAYERS utilities.*GENERATE overview series=utilities.*planset lines=[0-9]+ ran=[0-9]+ notes=1.*UTILITIES OVERVIEW"
+        FAIL_REGULAR_EXPRESSION "error")
 endif()
 
 # A .ifc through the command line both ways (docs/ifc.md). samples/ifc/

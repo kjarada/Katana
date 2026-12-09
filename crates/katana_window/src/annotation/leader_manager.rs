@@ -449,6 +449,43 @@ impl NoteSpread {
     }
 }
 
+/// LEADER FOR's every= and minlength=, model metres; 0 leaves each out (one leader halfway along,
+/// whatever the length).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LeaderAlong {
+    pub every: f64,
+    pub min_length: f64,
+}
+
+impl LeaderAlong {
+    fn words(&self) -> String {
+        let mut words = String::new();
+        if self.every > 0.0 && self.every.is_finite() {
+            words.push_str(&format!(" every={}", format_exact_real(self.every)));
+        }
+        if self.min_length > 0.0 && self.min_length.is_finite() {
+            words.push_str(&format!(" minlength={}", format_exact_real(self.min_length)));
+        }
+        words
+    }
+}
+
+/// leaders_for_line_spread with `along`'s every= and minlength=, before the scope as every option
+/// is.
+pub fn leaders_for_line_along(
+    scope: &str,
+    change: &LeaderChange,
+    angle_degrees: f64,
+    length_millimetres: f64,
+    along: LeaderAlong,
+    spread: Option<NoteSpread>,
+) -> Result<String> {
+    let line = leaders_for_line_spread(false, scope, change, angle_degrees, length_millimetres, spread)?;
+    let scope = scope.trim();
+    let head = line.strip_suffix(scope).unwrap_or(&line).trim_end();
+    Ok(format!("{head}{} {scope}", along.words()))
+}
+
 /// The same with `spread=<gap mm>` (and the view's turn) when `spread` is Some: the notes made
 /// kept apart from each other and from the drawing's leaders, words and linework, in the same step
 /// (cad's leader_spread).

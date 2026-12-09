@@ -390,6 +390,49 @@ impl Session {
     }
 
     // Returns false when the command failed.
+    fn run_plan_set(&mut self, tokens: &[String], console: &mut dyn Console) -> bool {
+        use katana_cad::utilities::plan_set::{plan_set_lines, plan_set_request};
+        let set = match plan_set_request(&tokens[1..])
+            .and_then(|request| plan_set_lines(&self.document, &request, false))
+        {
+            Ok(set) => set,
+            Err(error) => {
+                console.err(&format!("error: {}\n", error.describe()));
+                return false;
+            }
+        };
+        for note in &set.notes {
+            console.out(&format!(
+                "note text={}\n",
+                katana_cad::scope_verbs::record_value(note)
+            ));
+        }
+        for (index, each) in set.lines.iter().enumerate() {
+            console.out(&format!(
+                "planset line n={} text={}\n",
+                index + 1,
+                katana_cad::scope_verbs::record_value(each)
+            ));
+            if !self.run_line(each, console) {
+                console.err(&format!(
+                    "error: UTILITY PLANSET stopped at its line {} of {}; the lines before it \
+                     stay done (UNDO takes them back one at a time)\n",
+                    index + 1,
+                    set.lines.len()
+                ));
+                return false;
+            }
+        }
+        console.out(&format!(
+            "planset lines={} ran={} notes={}\n",
+            set.lines.len(),
+            set.lines.len(),
+            set.notes.len()
+        ));
+        true
+    }
+
+    // Returns false when the command failed.
     fn run_line(&mut self, line: &str, console: &mut dyn Console) -> bool {
         // A note, whatever blanks come before its '#' - the rule the window's
         // scripts and command line keep (src/katana_qt/script_runner.hpp), so
@@ -423,6 +466,15 @@ impl Session {
         if let Some(why) = window_only_verb(&upper_verb(line)) {
             console.err(&format!("error: Unsupported: {} {why}\n", upper_verb(line)));
             return false;
+        }
+        // UTILITY PLANSET (not PREVIEW): its lines, worked out once by cad's
+        // plan_set, each run here as if typed - GIS BUFFER through the geo
+        // executor below, the rest through the interpreter. The imagery, the
+        // window's, is left out and said so.
+        if let Ok(tokens) = CommandInterpreter::tokenize(line)
+            && katana_cad::utilities::plan_set::is_plan_set_run(&tokens)
+        {
+            return self.run_plan_set(&tokens, console);
         }
         // UPDATE CHECK, STATUS, DOWNLOAD, APPLY and the rest: the program's
         // own update, through the engine and the network, which the

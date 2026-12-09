@@ -821,6 +821,31 @@ mod leader_scope {
     }
 
     #[test]
+    fn every_puts_leaders_evenly_along_a_long_line_and_minlength_skips_a_stub() {
+        let mut s = Session::default();
+        // A main 200 m long, round a corner, and a 2 m stub.
+        s.run("PLINE 0,0 100,0 100,100");
+        let main = s.last();
+        s.run("PLINE 0,10 2,10");
+        let stub = s.last();
+        // 200 / 80 = 2.5, rounded to 3: at 200/6, 300/6 and 500/6 of the way.
+        let made = s.run(&format!("LEADER FOR {main} {stub} text=MAIN every=80 minlength=5"));
+        assert!(made.contains("created leaders=3 "), "{made}");
+        assert!(made.contains("skipped=1"), "{made}");
+        let ids = s.document.last_created_entities();
+        let tips: Vec<Point2> = ids.iter().map(|&id| s.leader(id).vertices[0]).collect();
+        let expected = [pt(100.0 / 3.0, 0.0), pt(100.0, 0.0), pt(100.0, 200.0 / 3.0)];
+        for (tip, want) in tips.iter().zip(expected) {
+            assert!(tip.distance_to(want) < 1e-9, "{tip:?} is not {want:?}");
+        }
+        // Shorter than every=, still one, halfway; the preview says why the stub has none.
+        let preview = s.run(&format!("LEADER FOR {main} {stub} text=MAIN every=500 minlength=5 PREVIEW"));
+        assert!(preview.contains("preview leaders=1 skipped=1"), "{preview}");
+        assert!(preview.contains("shorter than minlength=5"), "{preview}");
+        assert!(s.refusal(&format!("LEADER FOR {main} text=MAIN every=0")).contains("every="));
+    }
+
+    #[test]
     fn for_preview_says_what_each_would_say_makes_nothing_and_make_agrees() {
         let mut s = Session::default();
         let a = point(&mut s, pt(0.0, 0.0), "0", real("invert", 10.25));

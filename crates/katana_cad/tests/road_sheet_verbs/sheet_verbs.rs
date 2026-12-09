@@ -982,7 +982,7 @@ mod sheet_verbs {
         assert_eq!(
             s.refused("GENERATE grid interval=20").message,
             "GENERATE GRID takes no option interval=; it takes paper orientation frame area \
-             scale overlap keyplan empty series hidden replace"
+             scale overlap keyplan empty series hidden alignments replace"
         );
         assert!(contains(
             &s.refused("GENERATE grid area=0,0,10,10 scale=auto").message,
