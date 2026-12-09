@@ -300,9 +300,10 @@ watches (below, "Show the build"); never type them into Claude's shell.
     DLLs that do not fit shows up at once. An update of MSYS2's own runtime
     closes the window before the status file is written; run `update` again.
     A newer compiler's new Clippy lints are fixed in the same change.
-  - The crates are reported, not taken: a newer release is adopted only when
-    it is at least two weeks old, with the owner's knowledge and its notice
-    (the next point). Tell the owner what the check lists.
+  - The crates are taken by `update` (`tools/update_crates.py --apply`)
+    only at two weeks old, of an unchanged licence and bringing no new
+    crate; what it leaves (a new crate, a changed licence) waits for the
+    owner and its notice (the next point). Tell the owner what the check lists.
 - **A download the organisation's network blocks is fetched through the
   Hyper-V VM - the owner's standing instruction (2026-12-09): "if cannot get
   a file due to organisation url block use hyper v vm it should be ok the
@@ -312,13 +313,21 @@ watches (below, "Show the build"); never type them into Claude's shell.
   connection reset or a filter's block page in place of a file is that, not
   a fault in Katana; do not work around it on this machine.
   - The VM is the owner's Hyper-V guest "Windows 11 dev environment", whose
-    traffic is not filtered. Reach it with PowerShell Direct from an
-    elevated PowerShell (the UAC prompt is the owner's to accept):
-    `$s = New-PSSession -VMName "Windows 11 dev environment" -Credential (Get-Credential)`,
+    traffic is not filtered. Reach it with PowerShell Direct, which needs an
+    administrator: `tools/fetch_through_vm.ps1` fetches the crate files
+    `tools/update_crates.py --apply` lists, and asks for the rights itself
+    (the UAC prompt is the owner's to accept), so it can be started from
+    Claude's shell and read from `build/fetch_through_vm.log`. For anything
+    else, the same in an elevated PowerShell:
+    `$s = New-PSSession -VMName "Windows 11 dev environment" -Credential (Import-Clixml $env:USERPROFILE\.katana\vm_credential.xml)`,
     download there with `Invoke-Command -Session $s { Invoke-WebRequest ... -OutFile ... }`,
     then `Copy-Item -FromSession $s <file in the VM> -Destination <here>`.
-    The owner types the credentials; they are never written into a file, a
-    script or a commit.
+    The VM's credentials are kept, on the owner's decision of 2026-12-09
+    ("record locally the vm user ... so you can log into it and run it
+    urself"), in `%USERPROFILE%\.katana\vm_credential.xml`, encrypted with
+    Windows' DPAPI for the owner's account on this machine. Never anywhere
+    else: not in plain text, a script, the repository, a commit or a
+    memory.
   - Check what came back before using it: a crate's SHA-256 against its
     `checksum` in `Cargo.lock` (then it goes into cargo's cache,
     `~/.cargo/registry/cache/<index>/`), a pacman package against its

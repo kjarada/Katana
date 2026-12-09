@@ -281,6 +281,16 @@ steps() {
     # "0xC0000139"), not by the owner.
     if [ "$phase" = update ]; then
         toolchain_update || return
+        # The crates at two weeks old; files the network refuses wait for
+        # tools/fetch_through_vm.ps1 (exit 3), and the build goes on with the
+        # lock as it was.
+        echo "== python tools/update_crates.py --apply"
+        python tools/update_crates.py --apply
+        case $? in
+            0) ;;
+            3) echo "== crates: run tools/fetch_through_vm.ps1 (UAC), then build again" ;;
+            *) echo "== crates: the update failed; the build goes on with Cargo.lock as it is" ;;
+        esac
         toolchain_check
         cargo_steps build || return
         echo "== $programs/katana_cli -c HELP: the programs start"
@@ -430,7 +440,7 @@ crates_check() {
         # The count, and by name only those with a newer major release, which
         # take a change to a Cargo.toml and the owner's word.
         echo "== crates: $(grep -c '^\s*Updating ' <<< "$newer") newer within their requirements" \
-            "(adopted only at two weeks old, with the owner's knowledge: CLAUDE.md section 3)"
+            "(update takes those 14 days old: tools/update_crates.py)"
         grep 'available:' <<< "$newer" | sed 's/^ */     /'
     fi
     grep -E 'unchanged dependencies behind latest' <<< "$results" | sed 's/^/     /'

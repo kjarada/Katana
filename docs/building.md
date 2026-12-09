@@ -107,8 +107,9 @@ the build, then `katana_cli -c HELP`, so an update whose DLLs do not fit
 ("0xC0000139" below) fails the run that made it. An update that includes
 MSYS2's own runtime closes every MSYS2 process, its window included, before
 the status file is written; `update` run again finishes. The crates are
-never taken by `update`: a newer one is adopted at two weeks old, with the
-owner's knowledge and its notice (`THIRD_PARTY_NOTICES.md`). A newer `rust`
+taken by `update` only as "Crate updates" below says: at two weeks old,
+licence unchanged, no new crate (one needs its notice in
+`THIRD_PARTY_NOTICES.md` and the owner's knowledge). A newer `rust`
 package makes the first build after it compile every crate, third-party ones
 included, once: cargo's fingerprint of each compiled crate names the rustc
 that built it, and Rust's compiled crates do not carry across compiler
@@ -127,10 +128,34 @@ from an elevated PowerShell: `New-PSSession -VMName`, the download inside it,
 `Copy-Item -FromSession` back. What comes back is checked before use: a
 crate's SHA-256 against `Cargo.lock`'s `checksum` before it goes into cargo's
 cache, a pacman package through `pacman -U`'s signature check. The
-credentials are typed by the owner and kept nowhere. Rejected: a proxy
+credentials are kept only in `%USERPROFILE%\.katana\vm_credential.xml`,
+encrypted with DPAPI for the owner's account (the owner's decision of
+2026-12-09, so that the fetch runs with no more than the UAC prompt).
+Reaching the VM over WinRM instead, which needs no administrator, was
+tried: its port 5985 is closed and this machine's WinRM service is
+stopped, and starting either is an administrator's change. Rejected too: a proxy
 setting or an exception on this machine, which is the organisation's to
 grant, and a crate vendored into the repository, which the lock file and
 its checksums already make unnecessary.
+
+**Crate updates** are taken by `python tools/update_crates.py --apply`,
+which `update` runs after the toolchain: each crate's newest release within
+its requirements that is at least 14 days old (crates.io's dates), of the
+same licence as the version it replaces, and bringing no crate the lock did
+not have - the rules of the contributor instructions, section 3, which
+`cargo update` knows nothing of. A family that pins its members exactly
+(wasm-bindgen and its macros) moves in one `cargo update` that names them
+all, kept only if every version that moved is the one planned. The notices'
+version cells follow. Where this machine cannot download the files, the lock
+is put back, the plan kept (`build/Cargo.lock.planned`,
+`build/crates_to_fetch.json`), and `tools/fetch_through_vm.ps1` fetches them
+in the VM and takes the plan (`--finish`, which checks every file against
+its checksum first). Without `--apply` it prints the plan and changes
+nothing. On 2026-12-09 it moved 57 crates (the wasm-bindgen family of seven
+together) and two left the build (wasip2, wit-bindgen); 34 waited, younger
+than 14 days or of a changed licence (unicode-properties added
+Unicode-3.0), and utf8_iter 1.1.0 waited for bringing a new crate
+(utf_types). The files came through the VM.
 
 **Clippy is the one beside the build's cargo.** The script runs the
 `cargo-clippy` in the folder of the `cargo` on `PATH` (`cargo_clippy`), not
