@@ -926,7 +926,7 @@ impl Inner {
             ALWAYS,
         );
         bar.add_tool(
-            TitleBarButton::new("ViewScaleButton", "ViewPlan", "Paper Style Scale", ""),
+            TitleBarButton::new("ViewScaleButton", "PaperScale", "Paper Style Scale", ""),
             PAPER_SCALE_PRIORITY,
         );
         // The zoom tools, each a ZOOM line through the command runner. In, Out and Zoom to

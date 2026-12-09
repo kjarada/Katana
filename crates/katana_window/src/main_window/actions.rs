@@ -35,6 +35,7 @@ use crate::shell::Workbench;
 use crate::terrain::main_window_surface_display::surface_styles_action;
 use crate::terrain::surface_edit_ui::SurfaceEditUi;
 use crate::theme::palette::{TEXT_SIZES, TextSize, text_size_steps};
+use crate::tools::tool_menus::family_mark;
 
 /// Where a toolbar is (main_window::docking): a line of one of the window's sides - a row along
 /// the top or the bottom, a column down the left or the right, each numbered from the window's
@@ -148,7 +149,7 @@ pub fn save_as_action() -> Action {
 pub fn import_action() -> Action {
     act(
         "fileImport",
-        "Import",
+        "ImportAnyFile",
         "Import &Any File...",
         "Import a drawing, an image or a point cloud (DXF, DWG, DGN, IFC, SHP, GeoTIFF, LAS ...)",
     )
@@ -158,7 +159,7 @@ pub fn import_action() -> Action {
 pub fn export_action() -> Action {
     act(
         "fileExportVector",
-        "Export",
+        "ExportDrawing",
         "Export Dra&wing...",
         "Export the drawing, or a scope of it, to a file: DXF, DWG, DGN V7, an archive, IFC 4.3 \
          or a GIS vector format (GeoPackage, GeoJSON, SHP ...)",
@@ -190,7 +191,7 @@ pub fn export_image_action() -> Action {
 pub fn run_script_action() -> Action {
     act(
         "fileRunScript",
-        "CommandLine",
+        "RunScript",
         "&Run Script...",
         "Run a script of commands (.kcs), a line at a time, as katana_cli runs it",
     )
@@ -335,7 +336,7 @@ fn surface_from(name: &str, icon: &'static str, text: &str, tip: &str) -> Action
 fn alignment_manager_action() -> Action {
     act(
         "terrainAlignmentManager",
-        "SectionAlignment",
+        "AlignmentManager",
         "Alignment &Manager...",
         "Define and edit alignments: PIs and curves, the design profile, the setting-out table \
          and chainage labels",
@@ -795,7 +796,7 @@ pub fn tool_bar_place_menu(bar: &ToolBar, place: &BarPlace, icon: &'static str) 
 pub fn reset_tool_bars_action() -> Action {
     act(
         super::docking::RESET_ACTION,
-        "ResetLayout",
+        "ResetToolbars",
         "&Reset Toolbars",
         "Put every toolbar back where a new window has it, docked and shown",
     )
@@ -899,7 +900,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
             .unwrap_or_default();
         recent.items.push(MenuItem::Action(act(
             &format!("recentScript{}", at + 1),
-            "RecentScripts",
+            "ScriptFile",
             &format!("&{} {name}", at + 1),
             &format!(
                 "Run {}",
@@ -908,10 +909,11 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
         )));
     }
     if listed.is_empty() {
+        // The placeholder shows the entries' script file, as the list it stands in for would.
         recent.items.push(MenuItem::Action(
             act(
                 "",
-                "RecentScripts",
+                "ScriptFile",
                 crate::drive::controls::NO_CHOICE,
                 "No script has been run yet: File > Run Script runs one",
             )
@@ -1036,7 +1038,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
     signs.insert(
         String::from("viewSnapModes"),
         (
-            "Snap",
+            "SnapModes",
             String::from(
                 "Which points Object Snap finds: ends, middles, centres, crossings and more",
             ),
@@ -1052,7 +1054,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
     signs.insert(
         String::from("viewMeshesMenu"),
         (
-            "MeshFaces",
+            "MeshPlan",
             String::from(
                 "How plan views, plots and sheets draw imported meshes: their faces, their \
                  footprints, or not at all",
@@ -1128,7 +1130,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
         .action(
             act(
                 "viewPaperScale",
-                "ViewPlan",
+                "PaperScale",
                 "Paper Style Sc&ale...",
                 "Size paper-based linestyles and symbols in the active plan view without zooming \
                  (VIEWS SCALE)",
@@ -1155,7 +1157,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
     signs.insert(
         String::from("viewLayoutMenu"),
         (
-            "LayoutQuad",
+            "ViewportLayout",
             String::from(
                 "Arrange the views: tile the ones that are open, or a preset of one, two, three \
                  or four",
@@ -1189,7 +1191,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
     signs.insert(
         String::from("viewKindMenu"),
         (
-            "View3D",
+            "ViewKind",
             String::from(
                 "What the active view shows: the plan, the model in 3D, a section or an elevation",
             ),
@@ -1238,7 +1240,7 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
     signs.insert(
         String::from("viewStandardMenu"),
         (
-            "ViewIsoSouthWest",
+            "StandardViews",
             String::from(
                 "Turn the 3D view to look from a side, from above or below, or from a corner",
             ),
@@ -1282,8 +1284,9 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
             ),
         ),
     );
+    // The Layers panel's own list, where Format > Layers... (the Layer Manager) keeps the stack.
     for (name, icon, title, shown) in [
-        ("viewPanelLayers", "Layers", "Layers", ui.docks.layers),
+        ("viewPanelLayers", "LayersPanel", "Layers", ui.docks.layers),
         ("viewPanelProperties", "Properties", "Properties", ui.docks.properties),
         ("viewPanelCommandLine", "CommandLine", "Command Line", ui.docks.command_line),
         (
@@ -1323,11 +1326,13 @@ pub fn compose_with(window: &MainWindow, restored: bool) -> Composed {
     // workbench's, after the catalogue's tools.
     append(&mut annotate, &ui.annotation.annotate_menu());
     for family in ui.tools.families() {
-        // The family's submenu shows its first variant's picture, as the C++ gave it.
-        let icon = ui
-            .tools
-            .action(&family.first)
-            .map_or("Processing", |action| action.icon);
+        // The family's submenu shows the bare shape the family draws (tool_menus::family_mark),
+        // not its first variant's picture, which made Draw > Arc read as Arc > 3 Points; its
+        // toolbar button keeps the first variant's, which a click on it runs. A family with no
+        // mark of its own shows its first variant's, as the C++ gave it.
+        let icon = family_mark(&family.name)
+            .or_else(|| ui.tools.action(&family.first).map(|action| action.icon))
+            .unwrap_or("Processing");
         signs.insert(family.menu.name.clone(), (icon, family.status_tip.clone()));
     }
     let made: Vec<Menu> = ui

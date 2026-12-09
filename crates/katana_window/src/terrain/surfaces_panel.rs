@@ -715,7 +715,9 @@ pub fn surfaces_panel_ui() -> SurfacesPanelUi {
             )
             .checkable(false),
         terrain_item: Action::new("terrainSurfacesPanel", "S&urfaces Panel")
-            .icon("SurfacesPanel")
+            // Its own list of surfaces: it shows the panel where View > Panels > Surfaces, with
+            // the panel's patch of ground, toggles it - two commands, two icons.
+            .icon("SurfacesList")
             .tip(tip),
     }
 }

@@ -516,6 +516,21 @@ pub fn family_and_variant(name: &str) -> Option<(String, String)> {
     Some((String::from(family), String::from(variant)))
 }
 
+/// The icon a tool family's SUBMENU shows (Draw > Arc, Circle, Ellipse, Vertices): the bare shape
+/// the family draws, with none of the nodes and picks its tools mark, so the submenu is not read
+/// as its first item (the menu audit of 2026-12-09, where Draw > Arc and Arc > 3 Points showed one
+/// icon). The family's toolbar button keeps its first tool's icon: a click on it runs that tool.
+/// None for a family with no mark of its own.
+pub fn family_mark(family: &str) -> Option<&'static str> {
+    match family {
+        "Arc" => Some("ArcFamily"),
+        "Circle" => Some("CircleFamily"),
+        "Ellipse" => Some("EllipseFamily"),
+        "Vertices" => Some("VertexFamily"),
+        _ => None,
+    }
+}
+
 /// A shortcut written as Qt's portable text ("Ctrl+Shift+L") as egui's; None for one it cannot
 /// read.
 fn parse_shortcut(text: &str) -> Option<KeyboardShortcut> {

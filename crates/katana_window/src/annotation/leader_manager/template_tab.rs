@@ -1,4 +1,4 @@
-//! The Leaders manager's Attribute Template tab (Annotate > Attribute Leaders...; docs/annotation.md,
+//! The Leaders manager's Attribute Template tab (Annotate > Leader Manager...; docs/annotation.md,
 //! "Attribute leaders"): build a template from what the data carries, see what it says for each
 //! entity, keep it by name, and make a leader to every entity a scope and filter take.
 //!

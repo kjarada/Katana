@@ -119,11 +119,12 @@ impl DrawingUi {
         self.vertices_shown = true;
     }
 
-    /// The Vertices dock's toggle, for View > Panels. Its picture is Edit Vertices': that tool
-    /// opens this panel.
+    /// The Vertices dock's toggle, for View > Panels. Its picture is the panel's own - a vertex and
+    /// its table of coordinates - not Edit Vertices', the tool that opens it: two commands, two
+    /// icons (the menu audit of 2026-12-09).
     pub fn panel_action(&self) -> Action {
         Action::new(VERTICES_PANEL_ACTION, "&Vertices")
-            .icon("draw.vertex.edit")
+            .icon("VerticesPanel")
             .tip("Show the selected polyline's vertices in a table to edit in place")
             .checkable(self.vertices_shown)
             .opens(VERTICES_DOCK)

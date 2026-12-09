@@ -448,10 +448,10 @@ pub enum Icon {
     // GIS > Online Data: a globe, the web's data, and Import's arrow down the right. It had Import
     // Raster's grid, the item above it in the GIS menu.
     OnlineData,
-    // View > Meshes Seen from Above (2026-11-19's sixth look audit, I): the Faces item and the
-    // submenu a shaded triangle mesh, Footprints a dashed outline, Hidden the eye struck. Faces
-    // was View Top's small square, read as a bullet, and Footprints GIS's hull in GIS teal - a
-    // view setting is General.
+    // View > Meshes Seen from Above (2026-11-19's sixth look audit, I): the Faces item a shaded
+    // triangle mesh, Footprints a dashed outline, Hidden the eye struck (the submenu has MeshPlan,
+    // its own since 2026-12-09). Faces was View Top's small square, read as a bullet, and
+    // Footprints GIS's hull in GIS teal - a view setting is General.
     MeshFaces,
     MeshFootprint,
     MeshHidden,
@@ -465,11 +465,80 @@ pub enum Icon {
     // The sheet list's Copy Sheet: two whole sheets, the front one's title block bright. It had
     // Modify > Copy's, in drafting cyan; a sheet's tool is Plotting's.
     SheetCopy,
+    // ---- one icon a menu item (the menu audit of 2026-12-09, `--check-menus`) ----
+    // The owner: "make intuitive icons in all the submenus not just the toolbars". Two different
+    // commands with one icon, or a submenu with its own item's, are told apart only by their words.
+    // File > Run Script: a script's page and the bright triangle of Run (it had the Command Line
+    // panel's icon).
+    RunScript,
+    // File > Recent Scripts' entries: a script file, its corner turned, the prompt on it (the
+    // submenu keeps RecentScripts' prompt and clock).
+    ScriptFile,
+    // File > Export > Export Drawing and File > Import > Import Any File: a drawing's sheet and any
+    // file's page, with the arrow down the right as the GIS data's have it. Import's and Export's
+    // trays are the submenus' marks.
+    ExportDrawing,
+    ImportAnyFile,
+    // View > Panels > Layers: the layers listed as the panel lists them, each row a layer's sheet,
+    // the current one bright (Format > Layers..., the Layer Manager, keeps the stack).
+    LayersPanel,
+    // View > Panels > Vertices: a polyline's vertex and the table of coordinates beside it, the
+    // vertex's row bright (Edit Vertices, the tool, keeps its own).
+    VerticesPanel,
+    // Terrain > Surfaces Panel: the drawing's surfaces listed, one picked (View > Panels > Surfaces,
+    // the toggle, keeps the panel's patch of ground).
+    SurfacesList,
+    // View > Toolbars > Reset Toolbars: a toolbar and the bright turn of putting it back (Reset
+    // Window Layout keeps the panes).
+    ResetToolbars,
+    // View > Snap Modes: four of the plan view's snap marks, two on and two off (Object Snap keeps
+    // the magnet).
+    SnapModes,
+    // View's submenus, each a mark of what it holds rather than its first item: meshes seen from
+    // above, the views' arrangement, what a view shows, the 3D view turned about the model.
+    MeshPlan,
+    ViewportLayout,
+    ViewKind,
+    StandardViews,
+    // View > Paper Style Scale and a plan view's scale button: a sheet and its scale bar (they had
+    // the plan view's icon).
+    PaperScale,
+    // Terrain > Alignment Manager: tangents, a PI and the curve fitted in it, over the table of
+    // what it holds (it had Cut Section Along Alignment's).
+    AlignmentManager,
+    // Terrain > Analysis and Terrain > DEM: a hill under the lens of a closer look, and a grid of
+    // heights - the submenus' own marks, where they had Contours' and Grid Points to DEM's.
+    TerrainAnalysis,
+    Dem,
+    // Draw's family submenus: the bare shape each family draws - an arc, a circle, an ellipse, a
+    // polyline's vertices - where they showed their first tool's; the family's toolbar button keeps
+    // its first tool's icon, which is what a click on it runs.
+    ArcFamily,
+    CircleFamily,
+    EllipseFamily,
+    VertexFamily,
+    // Survey > Survey Jobs: a field job's folder, a setup's station and the rays it observed (it
+    // had Point Report's page).
+    SurveyJobs,
+    // Survey > Subsurface Utilities, each in the Utilities hue (they borrowed Styles', Point
+    // Report's, Inverse's, Section's, Dataset Info's, Global Modify's and Survey Export's icons).
+    // A service is drawn as a line, solid or dashed as its quality level draws it; the bright
+    // part is the service, or what the command makes of it.
+    UtilityDraw,
+    UtilityReport,
+    UtilityVerify,
+    UtilityClearance,
+    UtilityCheck,
+    UtilityRegrade,
+    UtilitySchedule,
+    // The sheet editor's Arrange: a sheet's views and the bright line they are aligned to (it had
+    // Annotate's Arrange Leaders').
+    SheetArrange,
 }
 
 /// Every value of Icon, in declaration order, for the contact sheet and for the test that every
 /// icon paints something.
-pub const ALL_ICONS: [Icon; 208] = [
+pub const ALL_ICONS: [Icon; 238] = [
     Icon::New,
     Icon::Open,
     Icon::Save,
@@ -678,6 +747,36 @@ pub const ALL_ICONS: [Icon; 208] = [
     Icon::DockRight,
     Icon::DockBottom,
     Icon::SheetCopy,
+    Icon::RunScript,
+    Icon::ScriptFile,
+    Icon::ExportDrawing,
+    Icon::ImportAnyFile,
+    Icon::LayersPanel,
+    Icon::VerticesPanel,
+    Icon::SurfacesList,
+    Icon::ResetToolbars,
+    Icon::SnapModes,
+    Icon::MeshPlan,
+    Icon::ViewportLayout,
+    Icon::ViewKind,
+    Icon::StandardViews,
+    Icon::PaperScale,
+    Icon::AlignmentManager,
+    Icon::TerrainAnalysis,
+    Icon::Dem,
+    Icon::ArcFamily,
+    Icon::CircleFamily,
+    Icon::EllipseFamily,
+    Icon::VertexFamily,
+    Icon::SurveyJobs,
+    Icon::UtilityDraw,
+    Icon::UtilityReport,
+    Icon::UtilityVerify,
+    Icon::UtilityClearance,
+    Icon::UtilityCheck,
+    Icon::UtilityRegrade,
+    Icon::UtilitySchedule,
+    Icon::SheetArrange,
 ];
 
 /// Every value of Icon, in declaration order (allIcons).
@@ -897,6 +996,36 @@ impl Icon {
             Self::DockRight => "DockRight",
             Self::DockBottom => "DockBottom",
             Self::SheetCopy => "SheetCopy",
+            Self::RunScript => "RunScript",
+            Self::ScriptFile => "ScriptFile",
+            Self::ExportDrawing => "ExportDrawing",
+            Self::ImportAnyFile => "ImportAnyFile",
+            Self::LayersPanel => "LayersPanel",
+            Self::VerticesPanel => "VerticesPanel",
+            Self::SurfacesList => "SurfacesList",
+            Self::ResetToolbars => "ResetToolbars",
+            Self::SnapModes => "SnapModes",
+            Self::MeshPlan => "MeshPlan",
+            Self::ViewportLayout => "ViewportLayout",
+            Self::ViewKind => "ViewKind",
+            Self::StandardViews => "StandardViews",
+            Self::PaperScale => "PaperScale",
+            Self::AlignmentManager => "AlignmentManager",
+            Self::TerrainAnalysis => "TerrainAnalysis",
+            Self::Dem => "Dem",
+            Self::ArcFamily => "ArcFamily",
+            Self::CircleFamily => "CircleFamily",
+            Self::EllipseFamily => "EllipseFamily",
+            Self::VertexFamily => "VertexFamily",
+            Self::SurveyJobs => "SurveyJobs",
+            Self::UtilityDraw => "UtilityDraw",
+            Self::UtilityReport => "UtilityReport",
+            Self::UtilityVerify => "UtilityVerify",
+            Self::UtilityClearance => "UtilityClearance",
+            Self::UtilityCheck => "UtilityCheck",
+            Self::UtilityRegrade => "UtilityRegrade",
+            Self::UtilitySchedule => "UtilitySchedule",
+            Self::SheetArrange => "SheetArrange",
         }
     }
 
@@ -923,9 +1052,8 @@ pub enum Discipline {
     Gis,
     /// BIM and roads.
     Roads,
-    /// Subsurface utilities. Its menu items still borrow the icons of the commands they resemble
-    /// (survey::utility_workbench), each of which keeps its own discipline; the hue waits for
-    /// icons of their own (docs/desktop.md, "Not done").
+    /// Subsurface utilities: the Survey menu's Subsurface Utilities items
+    /// (survey::utility_workbench), each an icon of its own since the menu audit of 2026-12-09.
     Utilities,
     /// Plotting and sheets.
     Plotting,
@@ -1077,7 +1205,18 @@ impl Icon {
             | Self::DockTop
             | Self::DockLeft
             | Self::DockRight
-            | Self::DockBottom => Discipline::General,
+            | Self::DockBottom
+            // File's scripts and its two any-file items, and View's submenus and settings.
+            | Self::RunScript
+            | Self::ScriptFile
+            | Self::ExportDrawing
+            | Self::ImportAnyFile
+            | Self::ResetToolbars
+            | Self::MeshPlan
+            | Self::ViewportLayout
+            | Self::ViewKind
+            | Self::StandardViews
+            | Self::PaperScale => Discipline::General,
             // Draw and Modify, and the drafting aids beside them: the grid and the snaps.
             Self::Point
             | Self::Line
@@ -1096,7 +1235,14 @@ impl Icon {
             | Self::SnapPerpendicular
             | Self::SnapTangent
             | Self::SnapNearest
-            | Self::SnapGrid => Discipline::Drafting,
+            | Self::SnapGrid
+            | Self::SnapModes
+            // Draw's family submenus, and the Vertices panel that Edit Vertices opens.
+            | Self::ArcFamily
+            | Self::CircleFamily
+            | Self::EllipseFamily
+            | Self::VertexFamily
+            | Self::VerticesPanel => Discipline::Drafting,
             // Annotate's editors and managers.
             Self::EditText
             | Self::EditLabel
@@ -1118,7 +1264,8 @@ impl Icon {
             | Self::SurveyPointReport
             | Self::SurveyLinework
             | Self::ApplyCodes
-            | Self::SurveyParcelReport => Discipline::Survey,
+            | Self::SurveyParcelReport
+            | Self::SurveyJobs => Discipline::Survey,
             // Terrain: surfaces made, edited, styled and analysed; sections and volumes.
             Self::SurfaceFromCloud
             | Self::SurfaceFromRaster
@@ -1146,7 +1293,11 @@ impl Icon {
             | Self::SurfaceDeletePoints
             | Self::SurfaceDeleteTriangles
             | Self::SurfaceAddPoints
-            | Self::SurfaceDeleteBreakline => Discipline::Terrain,
+            | Self::SurfaceDeleteBreakline
+            | Self::SurfacesList
+            | Self::AlignmentManager
+            | Self::TerrainAnalysis
+            | Self::Dem => Discipline::Terrain,
             // GIS: data in and out, its processing, the reference data and online data.
             Self::ImportVector
             | Self::ImportRaster
@@ -1186,10 +1337,21 @@ impl Icon {
             | Self::RoadModel
             | Self::ImportIfc
             | Self::ExportIfc => Discipline::Roads,
+            // Subsurface utilities: the Survey menu's AS 5488 section.
+            Self::UtilityDraw
+            | Self::UtilityReport
+            | Self::UtilityVerify
+            | Self::UtilityClearance
+            | Self::UtilityCheck
+            | Self::UtilityRegrade
+            | Self::UtilitySchedule => Discipline::Utilities,
             // Plotting and sheets: output on paper or as a picture.
-            Self::Plot | Self::Sheets | Self::PlotSheets | Self::ExportImage | Self::SheetCopy => {
-                Discipline::Plotting
-            }
+            Self::Plot
+            | Self::Sheets
+            | Self::PlotSheets
+            | Self::ExportImage
+            | Self::SheetCopy
+            | Self::SheetArrange => Discipline::Plotting,
             // Format and customisation: layers, styles, symbols, codes, the annotation styles (the
             // Format menu's), Purge and Global Modify (the customisation workbench's).
             Self::Layers
@@ -1203,7 +1365,8 @@ impl Icon {
             | Self::TextStyles
             | Self::LabelStyles
             | Self::DimensionStyles
-            | Self::LayerColour => Discipline::Format,
+            | Self::LayerColour
+            | Self::LayersPanel => Discipline::Format,
         }
     }
 }
@@ -4127,9 +4290,447 @@ pub fn paint_icon_weighted(
                 ink.line(9.5, 17.5, 21.0, 17.5, true, FINE);
                 ink.line(15.0, 17.5, 15.0, 21.0, true, FINE);
             }
+            // ---- one icon a menu item (the menu audit of 2026-12-09) ----
+            Icon::RunScript => {
+                // The page stops short of the triangle, so the two never run together at 16 px.
+                ink.stroke(
+                    &polyline(
+                        &[
+                            pt(10.0, 18.0),
+                            pt(3.5, 18.0),
+                            pt(3.5, 3.0),
+                            pt(15.0, 3.0),
+                            pt(15.0, 10.0),
+                        ],
+                        false,
+                    ),
+                    false,
+                    STROKE,
+                );
+                for (y, end) in [(7.0, 12.0), (10.5, 12.0), (14.0, 9.0)] {
+                    ink.line(6.0, y, end, y, false, FINE);
+                }
+                let run = polyline(&[pt(13.0, 12.5), pt(21.5, 17.25), pt(13.0, 22.0)], true);
+                ink.fill(&run, true, TINT);
+                ink.stroke(&run, true, STROKE);
+            }
+            Icon::ScriptFile => {
+                ink.stroke(
+                    &polyline(
+                        &[
+                            pt(5.0, 3.0),
+                            pt(14.0, 3.0),
+                            pt(19.0, 8.0),
+                            pt(19.0, 21.0),
+                            pt(5.0, 21.0),
+                        ],
+                        true,
+                    ),
+                    false,
+                    STROKE,
+                );
+                ink.stroke(
+                    &polyline(&[pt(14.0, 3.0), pt(14.0, 8.0), pt(19.0, 8.0)], false),
+                    false,
+                    FINE,
+                );
+                ink.stroke(
+                    &polyline(&[pt(8.0, 11.0), pt(11.0, 13.75), pt(8.0, 16.5)], false),
+                    true,
+                    STROKE,
+                );
+                ink.line(12.5, 16.5, 16.0, 16.5, true, STROKE);
+            }
+            Icon::ExportDrawing => {
+                // A sheet with a run of linework and its title strip, in the lower left 15 units.
+                ink.stroke(&rounded(2.5, 7.0, 13.0, 14.0, 0.8), false, STROKE);
+                let corners = [pt(5.0, 15.0), pt(8.5, 10.0), pt(12.5, 13.0)];
+                ink.stroke(&polyline(&corners, false), false, STROKE);
+                for p in corners {
+                    ink.node(p.x, p.y, false);
+                }
+                ink.line(2.5, 18.0, 15.5, 18.0, false, FINE);
+                draw_arrow_out(ink);
+            }
+            Icon::ImportAnyFile => {
+                ink.stroke(
+                    &polyline(
+                        &[
+                            pt(3.0, 7.0),
+                            pt(10.0, 7.0),
+                            pt(14.0, 11.0),
+                            pt(14.0, 21.0),
+                            pt(3.0, 21.0),
+                        ],
+                        true,
+                    ),
+                    false,
+                    STROKE,
+                );
+                ink.stroke(
+                    &polyline(&[pt(10.0, 7.0), pt(10.0, 11.0), pt(14.0, 11.0)], false),
+                    false,
+                    FINE,
+                );
+                ink.line(5.5, 14.5, 11.5, 14.5, false, FINE);
+                ink.line(5.5, 17.5, 11.5, 17.5, false, FINE);
+                draw_arrow_in(ink);
+            }
+            Icon::LayersPanel => draw_listed(ink, 0, |y| {
+                polyline(
+                    &[pt(6.0, y - 2.5), pt(9.5, y), pt(6.0, y + 2.5), pt(2.5, y)],
+                    true,
+                )
+            }),
+            Icon::VerticesPanel => {
+                ink.stroke(
+                    &polyline(&[pt(2.5, 20.0), pt(6.5, 12.0), pt(2.5, 4.0)], false),
+                    false,
+                    STROKE,
+                );
+                ink.node(6.5, 12.0, true);
+                ink.stroke(&rounded(10.0, 3.5, 11.5, 17.0, 0.8), false, STROKE);
+                ink.line(10.0, 7.5, 21.5, 7.5, false, FINE);
+                ink.line(15.75, 7.5, 15.75, 20.5, false, FINE);
+                // The vertex's own row, level with it.
+                ink.line(11.5, 12.0, 20.0, 12.0, true, STROKE);
+                ink.line(11.5, 16.5, 20.0, 16.5, false, FINE);
+            }
+            Icon::SurfacesList => draw_listed(ink, 1, |y| {
+                polyline(&[pt(2.5, y + 2.2), pt(6.0, y - 2.6), pt(9.5, y + 2.2)], true)
+            }),
+            Icon::ResetToolbars => {
+                // A toolbar with its buttons, and under it Reset Window Layout's turn.
+                ink.stroke(&rounded(2.5, 2.5, 19.0, 5.5, 1.5), false, STROKE);
+                for x in [6.0, 9.5, 13.0] {
+                    ink.dot(x, 5.25, 1.0, false);
+                }
+                let mut turn = Path::new();
+                let round = RectF::new(7.0, 11.5, 10.0, 10.0);
+                turn.arc_move_to(round, 100.0);
+                turn.arc_to(round, 100.0, 270.0);
+                ink.stroke(&turn, true, STROKE);
+                ink.stroke(
+                    &polyline(&[pt(9.7, 10.2), pt(11.3, 11.6), pt(9.9, 13.5)], false),
+                    true,
+                    STROKE,
+                );
+            }
+            Icon::SnapModes => {
+                // An end's square and a crossing's cross on, bright; a middle's triangle and a
+                // centre's ring off, quiet: a list of modes each ticked or not.
+                ink.stroke(&rectangle(3.5, 3.5, 6.0, 6.0), true, STROKE);
+                ink.stroke(
+                    &polyline(&[pt(17.5, 3.0), pt(21.0, 9.5), pt(14.0, 9.5)], true),
+                    false,
+                    STROKE,
+                );
+                ink.stroke(&circle(6.5, 17.5, 3.2), false, STROKE);
+                ink.line(14.5, 14.5, 20.5, 20.5, true, STROKE);
+                ink.line(20.5, 14.5, 14.5, 20.5, true, STROKE);
+            }
+            Icon::MeshPlan => {
+                // A mesh's faces, and the eye's arrow coming down on them from above.
+                ink.stroke(
+                    &polyline(&[pt(12.0, 10.0), pt(3.5, 21.0), pt(20.5, 21.0)], true),
+                    false,
+                    STROKE,
+                );
+                ink.stroke(
+                    &polyline(&[pt(7.75, 15.5), pt(16.25, 15.5), pt(12.0, 21.0)], true),
+                    false,
+                    FINE,
+                );
+                ink.line(12.0, 2.0, 12.0, 7.5, true, STROKE);
+                draw_head(ink, 12.0, 7.5, 0.0, 1.0);
+            }
+            Icon::ViewportLayout => {
+                // The window divided, and the arrows of the divide moved: the views arranged.
+                draw_frame(ink);
+                ink.line(12.0, 4.0, 12.0, 20.0, false, STROKE);
+                ink.line(7.0, 12.0, 17.0, 12.0, true, STROKE);
+                draw_head(ink, 7.0, 12.0, -1.0, 0.0);
+                draw_head(ink, 17.0, 12.0, 1.0, 0.0);
+            }
+            Icon::ViewKind => {
+                // A view's window, and the eye in it: what the view shows.
+                draw_frame(ink);
+                let mut eye = start(5.5, 12.0);
+                eye.cubic_to(pt(8.5, 7.5), pt(15.5, 7.5), pt(18.5, 12.0));
+                eye.cubic_to(pt(15.5, 16.5), pt(8.5, 16.5), pt(5.5, 12.0));
+                ink.stroke(&eye, true, STROKE);
+                ink.dot(12.0, 12.0, 1.8, true);
+            }
+            Icon::StandardViews => {
+                // A small cube, and the bright orbit the eye is turned along about it.
+                ink.stroke(
+                    &polyline(
+                        &[
+                            pt(12.0, 5.0),
+                            pt(16.5, 7.5),
+                            pt(16.5, 12.5),
+                            pt(12.0, 15.0),
+                            pt(7.5, 12.5),
+                            pt(7.5, 7.5),
+                        ],
+                        true,
+                    ),
+                    false,
+                    STROKE,
+                );
+                ink.stroke(
+                    &polyline(&[pt(7.5, 7.5), pt(12.0, 10.0), pt(16.5, 7.5)], false),
+                    false,
+                    FINE,
+                );
+                ink.line(12.0, 10.0, 12.0, 15.0, false, FINE);
+                // An ellipse 9 by 4.5 about (12, 13), from 190 degrees round the front to 350.
+                let mut orbit = Path::new();
+                let round = RectF::new(3.0, 8.5, 18.0, 9.0);
+                orbit.arc_move_to(round, 190.0);
+                orbit.arc_to(round, 190.0, 160.0);
+                ink.stroke(&orbit, true, STROKE);
+                // At 350 degrees the orbit is at (12 + 9 cos 350, 13 - 4.5 sin 350) =
+                // (20.86, 13.78), running along (-9 sin 350, -4.5 cos 350) = (1.56, -4.43), the
+                // unit (0.333, -0.943).
+                draw_head(ink, 20.86, 13.78, 0.333, -0.943);
+            }
+            Icon::PaperScale => {
+                // A sheet of paper, a line of its words, and the scale bar, its alternate parts
+                // tinted: the ratio paper-based styles are sized to.
+                ink.stroke(&rounded(2.5, 4.0, 19.0, 16.0, 0.8), false, STROKE);
+                ink.line(5.5, 9.0, 12.0, 9.0, false, FINE);
+                ink.fill(&rectangle(5.5, 13.0, 3.25, 3.0), true, TINT);
+                ink.fill(&rectangle(12.0, 13.0, 3.25, 3.0), true, TINT);
+                ink.stroke(&rectangle(5.5, 13.0, 13.0, 3.0), true, STROKE);
+                for x in [8.75, 12.0, 15.25] {
+                    ink.line(x, 13.0, x, 16.0, true, FINE);
+                }
+            }
+            Icon::AlignmentManager => {
+                // The tangents meeting at the PI, the curve fitted between them, and the lines of
+                // the table below.
+                ink.stroke(
+                    &polyline(&[pt(3.0, 14.0), pt(11.0, 3.5), pt(21.0, 11.0)], false),
+                    false,
+                    FINE,
+                );
+                ink.node(11.0, 3.5, false);
+                let mut curve = start(3.0, 14.0);
+                curve.quad_to(pt(11.0, 3.5), pt(21.0, 11.0));
+                ink.stroke(&curve, true, STROKE);
+                ink.line(3.0, 17.5, 21.0, 17.5, false, FINE);
+                ink.line(3.0, 21.0, 15.0, 21.0, false, FINE);
+            }
+            Icon::TerrainAnalysis => {
+                // Every point of the profile lies inside the lens (radius 7 about (10, 10)).
+                ink.stroke(
+                    &polyline(
+                        &[
+                            pt(4.0, 12.5),
+                            pt(7.0, 9.0),
+                            pt(9.5, 11.0),
+                            pt(12.0, 7.5),
+                            pt(15.5, 11.5),
+                        ],
+                        false,
+                    ),
+                    false,
+                    STROKE,
+                );
+                ink.stroke(&circle(10.0, 10.0, 7.0), true, STROKE);
+                ink.line(15.0, 15.0, 21.0, 21.0, true, STROKE);
+            }
+            Icon::Dem => {
+                // A grid of heights seen from the side: its rows rising over a hill, bright, on
+                // the quiet lines across them.
+                ink.line(3.0, 8.0, 3.0, 18.0, false, FINE);
+                ink.line(21.0, 8.0, 21.0, 18.0, false, FINE);
+                ink.line(12.0, 6.0, 12.0, 16.0, false, FINE);
+                for (base, rise) in [(8.0, 2.0), (13.0, 3.5), (18.0, 2.0)] {
+                    let top = base - rise;
+                    let mut row = start(3.0, base);
+                    row.cubic_to(pt(7.5, base), pt(8.5, top), pt(12.0, top));
+                    row.cubic_to(pt(15.5, top), pt(16.5, base), pt(21.0, base));
+                    ink.stroke(&row, true, STROKE);
+                }
+            }
+            Icon::ArcFamily => {
+                // A half circle of radius 9 about (12, 17), its segment tinted quiet.
+                let curve = arc(12.0, 17.0, 9.0, 0.0, 180.0);
+                let mut segment = curve.clone();
+                segment.close_subpath();
+                ink.fill(&segment, false, TINT);
+                ink.stroke(&curve, true, STROKE);
+            }
+            Icon::CircleFamily => draw_family_shape(ink, &circle(12.0, 12.0, 8.5)),
+            Icon::EllipseFamily => draw_family_shape(ink, &ellipse(2.5, 6.5, 19.0, 11.0)),
+            Icon::VertexFamily => {
+                // The vertex tools' subject: a polyline's vertices, each a grip a size up from a
+                // node, bright on the quiet line.
+                let corners = [pt(3.0, 18.0), pt(8.0, 7.0), pt(16.0, 17.0), pt(21.0, 6.0)];
+                ink.stroke(&polyline(&corners, false), false, STROKE);
+                for p in corners {
+                    ink.fill(&rectangle(p.x - 2.1, p.y - 2.1, 4.2, 4.2), true, 255);
+                }
+            }
+            Icon::SurveyJobs => {
+                ink.stroke(
+                    &polyline(
+                        &[
+                            pt(2.5, 20.5),
+                            pt(2.5, 4.0),
+                            pt(8.5, 4.0),
+                            pt(10.5, 6.5),
+                            pt(21.5, 6.5),
+                            pt(21.5, 20.5),
+                        ],
+                        true,
+                    ),
+                    false,
+                    STROKE,
+                );
+                // The setup's two observations, then the station over their start.
+                ink.line(7.5, 15.5, 17.5, 10.5, true, STROKE);
+                ink.line(7.5, 15.5, 18.0, 17.0, true, STROKE);
+                draw_station(ink, 7.5, 15.5);
+                ink.dot(17.5, 10.5, 1.2, false);
+                ink.dot(18.0, 17.0, 1.2, false);
+            }
+            Icon::UtilityDraw => {
+                // The schedule's rows above, and the service lines they become below: one solid
+                // between its located vertices, one dashed.
+                ink.stroke(&rectangle(3.0, 2.5, 18.0, 8.0), false, STROKE);
+                ink.line(9.0, 2.5, 9.0, 10.5, false, FINE);
+                ink.line(3.0, 6.5, 21.0, 6.5, false, FINE);
+                draw_service(ink, 3.0, 21.0, 14.5, false);
+                ink.node(3.0, 14.5, false);
+                ink.node(21.0, 14.5, false);
+                draw_service(ink, 3.0, 21.0, 19.5, true);
+            }
+            Icon::UtilityReport => {
+                // A report's page: its first lines the services by quality level, then its text.
+                ink.stroke(&rounded(4.0, 2.5, 16.0, 19.0, 0.8), false, STROKE);
+                draw_service(ink, 6.5, 17.5, 7.0, false);
+                draw_service(ink, 6.5, 17.5, 11.0, true);
+                ink.line(6.5, 15.0, 17.5, 15.0, false, FINE);
+                ink.line(6.5, 18.0, 13.5, 18.0, false, FINE);
+            }
+            Icon::UtilityVerify => {
+                // The detected service dashed, the pothole dug to expose it - the service seen,
+                // solid, inside - and the tick of the check.
+                ink.stroke(&rectangle(9.0, 10.0, 6.0, 10.0), false, STROKE);
+                draw_service(ink, 2.5, 9.0, 15.0, true);
+                draw_service(ink, 15.0, 21.5, 15.0, true);
+                draw_service(ink, 9.0, 15.0, 15.0, false);
+                ink.mark_stroke(
+                    &polyline(&[pt(3.0, 5.0), pt(5.5, 7.5), pt(10.0, 3.0)], false),
+                    Mark::Create,
+                    STROKE,
+                );
+            }
+            Icon::UtilityClearance => {
+                // The proposed works above, the service below, and the clearance between them
+                // dimensioned.
+                ink.line(2.5, 5.0, 21.5, 5.0, false, STROKE);
+                draw_service(ink, 2.5, 21.5, 19.0, false);
+                ink.line(12.0, 8.0, 12.0, 16.0, true, FINE);
+                draw_head(ink, 12.0, 7.5, 0.0, -1.0);
+                draw_head(ink, 12.0, 16.5, 0.0, 1.0);
+            }
+            Icon::UtilityCheck => {
+                // The schedule's table, its header - the attributes a schema asks for - bright,
+                // and the tick of the check.
+                ink.stroke(&rectangle(2.5, 3.0, 13.0, 13.0), false, STROKE);
+                ink.line(2.5, 7.0, 15.5, 7.0, true, STROKE);
+                ink.line(7.0, 7.0, 7.0, 16.0, false, FINE);
+                ink.line(2.5, 11.5, 15.5, 11.5, false, FINE);
+                ink.mark_stroke(
+                    &polyline(&[pt(12.0, 18.0), pt(15.0, 21.0), pt(21.5, 13.5)], false),
+                    Mark::Create,
+                    STROKE,
+                );
+            }
+            Icon::UtilityRegrade => {
+                // A drawn service through its points, its runs graded again - solid, then
+                // dashed - under the turn of doing it again.
+                draw_service(ink, 3.0, 12.0, 17.0, false);
+                draw_service(ink, 12.0, 21.0, 17.0, true);
+                for x in [3.0, 12.0, 21.0] {
+                    ink.node(x, 17.0, false);
+                }
+                // Radius 4.5 about (12, 7), from 120 degrees round to 30.
+                let mut turn = Path::new();
+                let round = RectF::new(7.5, 2.5, 9.0, 9.0);
+                turn.arc_move_to(round, 120.0);
+                turn.arc_to(round, 120.0, 270.0);
+                ink.stroke(&turn, true, STROKE);
+                // At 30 degrees: (12 + 4.5 cos 30, 7 - 4.5 sin 30) = (15.9, 4.75), running along
+                // (-sin 30, -cos 30).
+                draw_head(ink, 15.9, 4.75, -0.5, -0.866);
+            }
+            Icon::UtilitySchedule => {
+                // The drawn services over the schedule's table they are written to, and Export's
+                // arrow down the right.
+                draw_service(ink, 3.0, 13.0, 4.5, false);
+                draw_service(ink, 3.0, 13.0, 9.0, true);
+                ink.stroke(&rectangle(3.0, 13.0, 11.5, 8.0), false, STROKE);
+                ink.line(7.0, 13.0, 7.0, 21.0, false, FINE);
+                ink.line(3.0, 17.0, 14.5, 17.0, false, FINE);
+                draw_arrow_out(ink);
+            }
+            Icon::SheetArrange => {
+                // A sheet, two views of it open at the top, and the bright line their tops are
+                // aligned to.
+                ink.stroke(&rounded(2.5, 3.5, 19.0, 17.0, 0.8), false, STROKE);
+                for (left, bottom) in [(5.0, 15.0), (13.0, 18.0)] {
+                    let right = left + 6.0;
+                    ink.stroke(
+                        &polyline(
+                            &[pt(left, 9.0), pt(left, bottom), pt(right, bottom), pt(right, 9.0)],
+                            false,
+                        ),
+                        false,
+                        STROKE,
+                    );
+                }
+                ink.line(4.0, 9.0, 20.0, 9.0, true, STROKE);
+            }
         }
     }
     canvas.restore();
+}
+
+/// A panel's list (View > Panels > Layers, Terrain > Surfaces Panel): three rows, each the mark
+/// `row_mark` makes about the row's height at its left and a line of its name, the row `bright`
+/// in the bright tone over the tint.
+fn draw_listed(ink: &mut ToolInk<'_>, bright: usize, row_mark: impl Fn(f64) -> Path) {
+    for (at, y) in [5.5, 12.0, 18.5].into_iter().enumerate() {
+        let mark = row_mark(y);
+        if at == bright {
+            ink.fill(&mark, true, TINT);
+        }
+        ink.stroke(&mark, at == bright, STROKE);
+        ink.line(12.0, y, 21.0, y, false, STROKE);
+    }
+}
+
+/// A Draw family submenu's mark: the bare shape the family draws, bright, over the quiet tint of
+/// what it encloses - no node or pick, which every tool of the family has.
+fn draw_family_shape(ink: &mut ToolInk<'_>, shape: &Path) {
+    ink.fill(shape, false, TINT);
+    ink.stroke(shape, true, STROKE);
+}
+
+/// A drawn utility service along y from x0 to x1, in the bright tone: solid, or dashed as a lower
+/// quality level draws it (AS 5488's linetypes, QL-A solid and QL-B dashed).
+fn draw_service(ink: &mut ToolInk<'_>, x0: f64, x1: f64, y: f64, dashed: bool) {
+    let run = polyline(&[pt(x0, y), pt(x1, y)], false);
+    if dashed {
+        ink.dashed(&run, true);
+    } else {
+        ink.stroke(&run, true, STROKE);
+    }
 }
 
 /// A Dock icon, drawn for the top and laid on its side by `at` (a point of the top's drawing to

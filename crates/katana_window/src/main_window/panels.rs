@@ -96,12 +96,13 @@ impl Default for Panels {
     fn default() -> Self {
         let mut chrome = DockChrome::new(chrome_icons());
         for (name, icon, title) in [
-            ("LayersDock", "Layers", "Layers"),
+            // The panels' own icons, as View > Panels shows them.
+            ("LayersDock", "LayersPanel", "Layers"),
             ("PropertiesDock", "Properties", "Properties"),
             ("CommandLineDock", "CommandLine", "Command Line"),
             ("ReferenceDataDock", "ReferenceData", "Reference Data"),
             ("SurfacesDock", "SurfacesPanel", "Surfaces"),
-            ("VerticesDock", "draw.vertex.edit", "Vertices"),
+            ("VerticesDock", "VerticesPanel", "Vertices"),
             // The Point Manager's own icon: "SurveyPoints" named none, and the bar drew no icon.
             ("SurveyPointsDock", "SurveyPointManager", "Survey Points"),
         ] {
@@ -2322,7 +2323,7 @@ fn reference_ui(window: &mut MainWindow, ui: &mut Ui) {
         // Grouped as the work goes: bring one in and find it; show or hide it; read it and build
         // its overviews; take it out.
         for (at, (name, icon, label, tip)) in [
-            ("ReferenceImportButton", "Import", "Import", "Import a drawing, an image or a point cloud, as File > Import does."),
+            ("ReferenceImportButton", "ImportAnyFile", "Import", "Import a drawing, an image or a point cloud, as File > Import does."),
             ("ReferenceZoomButton", "ZoomTo", "Zoom To", "Frame the selected reference layer in every plan view."),
             ("referenceShow", "LayerVisible", "Show", "Show the selected reference layer (REFS SHOW)."),
             ("referenceHide", "LayerHidden", "Hide", "Hide the selected reference layer (REFS HIDE)."),

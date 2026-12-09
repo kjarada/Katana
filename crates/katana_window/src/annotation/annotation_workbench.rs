@@ -1,8 +1,8 @@
 //! The annotation front end (docs/annotation.md, "In the window"): in the Format menu Text
 //! Styles..., Label Styles and Rules... and Dimension Styles..., and the plan view's annotation
 //! scale on the Format toolbar; in the Annotate menu, after its tools, Edit Text..., Edit
-//! Label..., Label Layout Report... and the Leaders manager (Leaders..., Leaders for Selection...,
-//! Arrange Leaders and Balloons..., Attribute Leaders...). The port of
+//! Label..., Label Layout Report... and Leader Manager... (its tabs Leader, For Selection,
+//! Arrange and Attribute Template). The port of
 //! annotation/annotation_workbench.
 //!
 //! No dialog here changes the drawing itself: each builds the line a person would type -
@@ -66,9 +66,6 @@ pub const EDIT_TEXT_ACTION: &str = "annotateEditText";
 pub const EDIT_LABEL_ACTION: &str = "annotateEditLabel";
 pub const LABEL_LAYOUT_ACTION: &str = "annotateLabelLayout";
 pub const LEADERS_ACTION: &str = "annotateLeaders";
-pub const LEADERS_FOR_SELECTION_ACTION: &str = "annotateLeadersForSelection";
-pub const ARRANGE_LEADERS_ACTION: &str = "annotateArrangeLeaders";
-pub const ATTRIBUTE_LEADERS_ACTION: &str = "annotateAttributeLeaders";
 
 /// "1:500" for 500.
 fn scale_text(scale: f64) -> String {
@@ -353,53 +350,27 @@ impl AnnotationWorkbench {
         self.annotate_items.push(MenuItem::Action(label_layout));
     }
 
-    /// The Leaders manager's four entries, after the menu's tools: "annotateLeaders",
-    /// "annotateLeadersForSelection", "annotateArrangeLeaders", "annotateAttributeLeaders", each
-    /// with a menu letter no item there has, under "Leader Manager" - not "Leaders": the tools' own
-    /// Leaders group is above.
+    /// The Leaders manager's one entry, after the menu's tools: "annotateLeaders", Leader
+    /// Manager..., with a menu letter no item there has, under "Leader manager" - not "Leaders":
+    /// the tools' own Leaders group is above. It opens on the Leader tab; For Selection, Arrange
+    /// and Attribute Template are its other tabs. Four entries - one a tab - opened the one dialog
+    /// until 2026-12-09, four icons in the menu for one manager (docs/annotation.md, "In the
+    /// window").
     pub fn add_leader_actions(&mut self, annotate: &Menu) {
         let mut taken = letters_taken(annotate, &self.annotate_items);
-        let entries: [(&str, &str, &str, &'static str); 4] = [
-            (
-                LEADERS_ACTION,
-                "Leaders...",
-                "Edit leader positions, note frames, arrows and text sizes; a note read off its \
-                 entity - attributes, level, length, chainage - the values to put in it, its \
-                 look, and an attribute of that entity set through it (LEADER SET, LEADER PROP)",
-                "LeaderManager",
-            ),
-            (
-                LEADERS_FOR_SELECTION_ACTION,
-                "Leaders for Selection...",
-                "A leader, or a numbered balloon, to each selected entity, its note read off it \
-                 (LEADER FOR, BALLOON FOR)",
-                "LeadersForSelection",
-            ),
-            (
-                ARRANGE_LEADERS_ACTION,
-                "Arrange Leaders and Balloons...",
-                "Line the selected leaders' notes up in a column, and number the balloons again \
-                 (LEADER ALIGN, BALLOON RENUMBER)",
-                "ArrangeLeaders",
-            ),
-            (
-                ATTRIBUTE_LEADERS_ACTION,
-                "Attribute Leaders...",
-                "Build a leader template from the data's attributes - joined, worked out - see \
-                 what it says for each entity, keep it by name, and put a leader on each entity \
-                 a scope and filter take (LEADER ATTRIBUTES, LEADER FOR)",
-                "Attributes",
-            ),
-        ];
+        let action = Action::new(LEADERS_ACTION, &with_mnemonic("Leader Manager...", &mut taken))
+            .icon("LeaderManager")
+            .tip(
+                "Edit leaders - positions, note frames, arrows, text sizes, notes read off their \
+                 entities (LEADER SET, LEADER PROP) - and, on its tabs, put one on each selected \
+                 entity (LEADER FOR, BALLOON FOR), line notes up and number balloons (LEADER \
+                 ALIGN, LEADER SPREAD, BALLOON RENUMBER), and build a note from the data's \
+                 attributes (LEADER ATTRIBUTES)",
+            )
+            .opens("leaderManagerDialog");
         self.annotate_items
             .push(MenuItem::Section(String::from("Leader manager")));
-        for (name, text, tip, icon) in entries {
-            let action = Action::new(name, &with_mnemonic(text, &mut taken))
-                .icon(icon)
-                .tip(tip)
-                .opens("leaderManagerDialog");
-            self.annotate_items.push(MenuItem::Action(action));
-        }
+        self.annotate_items.push(MenuItem::Action(action));
     }
 
     /// The Annotate menu's entries added, in order, for the window to append after its tools.
@@ -556,15 +527,6 @@ impl Workbench for AnnotationWorkbench {
             }
             LEADERS_ACTION => {
                 let _ = self.show_leaders(host, 0);
-            }
-            LEADERS_FOR_SELECTION_ACTION => {
-                let _ = self.show_leaders(host, 1);
-            }
-            ARRANGE_LEADERS_ACTION => {
-                let _ = self.show_leaders(host, 2);
-            }
-            ATTRIBUTE_LEADERS_ACTION => {
-                let _ = self.show_leaders(host, 3);
             }
             _ => return false,
         }

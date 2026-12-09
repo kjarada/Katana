@@ -1006,32 +1006,73 @@ pub fn shortcut_rows(composed: &Composed) -> Vec<ShortcutRow> {
     rows
 }
 
+// What a menu item is, for telling its icon apart from the others' (menu_gaps): None for one that
+// need not be - a disabled placeholder that is no command; a View > Toolbars item, which shows its
+// toolbar's first button so thirteen toggles are told apart (actions::tool_bar_icon); and an open
+// view in the Window menu, shown by its kind's icon as its title bar shows it - else the action's
+// or submenu's name less a trailing number, since the items of one numbered list (Recent
+// Scripts' entries) are one kind of thing and show its icon.
+fn icon_subject(identity: &str) -> Option<String> {
+    let name = identity.strip_prefix("menu:").unwrap_or(identity);
+    if name.is_empty()
+        || name.starts_with("viewToolBar")
+        || name.starts_with(super::actions::WINDOW_VIEW_ACTION)
+    {
+        return None;
+    }
+    Some(String::from(
+        identity.trim_end_matches(|c: char| c.is_ascii_digit()),
+    ))
+}
+
+// A menu item's words as read: no menu letter, no trailing dots, in one case.
+fn plain_words(text: &str) -> String {
+    text.replace('&', "")
+        .trim_end_matches('.')
+        .trim()
+        .to_lowercase()
+}
+
 /// MainWindow::menuGaps: every item of the menu bar's menus, their submenus' too, that has no icon
-/// or no status tip, one line each; and how many items there are.
+/// or no status tip, one line each; then each icon two different items show - two commands, or a
+/// submenu and a command, the submenu's own first item among them - one line naming them all,
+/// since an icon a menu shows twice tells the two apart no better than none; and how many items
+/// there are. The same action shown in two menus is one item.
 pub fn menu_gaps(composed: &Composed) -> (Vec<String>, usize) {
     let mut gaps = Vec::new();
     let mut counted = 0;
+    // By icon: each item that shows it, by its identity (an action's name, a submenu's), with
+    // the place first seen.
+    let mut shown: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
     fn walk(
         menu: &Menu,
         path: &str,
         signs: &BTreeMap<String, (&'static str, String)>,
         gaps: &mut Vec<String>,
         counted: &mut usize,
+        shown: &mut BTreeMap<String, Vec<(String, String, String)>>,
     ) {
         for item in &menu.items {
-            let (text, icon, tip, sub) = match item {
+            let (text, icon, tip, sub, identity) = match item {
                 MenuItem::Action(action) => (
                     action.text.clone(),
                     String::from(action.icon),
                     action.tip.clone(),
                     None,
+                    action.name.clone(),
                 ),
                 MenuItem::Menu(sub) => {
                     let (icon, tip) = signs
                         .get(&sub.name)
                         .map(|(icon, tip)| (String::from(*icon), tip.clone()))
                         .unwrap_or_default();
-                    (sub.title.clone(), icon, tip, Some(sub))
+                    (
+                        sub.title.clone(),
+                        icon,
+                        tip,
+                        Some(sub),
+                        format!("menu:{}", sub.name),
+                    )
                 }
                 MenuItem::Section(_) | MenuItem::Separator => continue,
             };
@@ -1040,6 +1081,17 @@ pub fn menu_gaps(composed: &Composed) -> (Vec<String>, usize) {
             let mut missing = Vec::new();
             if icon.is_empty() {
                 missing.push("no icon");
+            } else if let Some(identity) = icon_subject(&identity) {
+                let words = plain_words(&text);
+                let holders = shown.entry(icon.clone()).or_default();
+                // The same command for another object - Dock Left of each toolbar - reads
+                // the same and is one subject, as is one command shown in two menus.
+                if !holders
+                    .iter()
+                    .any(|(held, seen, _)| *held == identity || *seen == words)
+                {
+                    holders.push((identity, words, place.clone()));
+                }
             }
             if tip.is_empty() {
                 missing.push("no status tip");
@@ -1048,7 +1100,7 @@ pub fn menu_gaps(composed: &Composed) -> (Vec<String>, usize) {
                 gaps.push(format!("{place}: {}", missing.join(", ")));
             }
             if let Some(sub) = sub {
-                walk(sub, &place, signs, gaps, counted);
+                walk(sub, &place, signs, gaps, counted, shown);
             }
         }
     }
@@ -1059,7 +1111,18 @@ pub fn menu_gaps(composed: &Composed) -> (Vec<String>, usize) {
             &composed.signs,
             &mut gaps,
             &mut counted,
+            &mut shown,
         );
+    }
+    for (icon, holders) in &shown {
+        if holders.len() > 1 {
+            let places: Vec<&str> = holders.iter().map(|(_, _, place)| place.as_str()).collect();
+            gaps.push(format!(
+                "the icon {icon} is shown by {} items: {}",
+                holders.len(),
+                places.join("; ")
+            ));
+        }
     }
     (gaps, counted)
 }

@@ -169,6 +169,117 @@ mod menu_texts {
     }
 
     #[test]
+    fn no_submenu_shows_the_icon_of_one_of_its_own_items() {
+        // The menu audit of 2026-12-09: a submenu with its first item's picture is read as that
+        // item - File > Import and Import Any File, Viewport Layout and Four: Equal, Draw > Arc
+        // and 3 Points, Terrain > Analysis and Contours. Each submenu now has a mark of what it
+        // holds. Recent Scripts' placeholder, the one item a fresh window lists there, shows the
+        // entries' script file, not the submenu's.
+        let window = MainWindow::new();
+        fn walk(menu: &Menu, clashes: &mut Vec<String>, seen: &mut usize) {
+            for item in &menu.items {
+                let MenuItem::Menu(sub) = item else {
+                    continue;
+                };
+                *seen += 1;
+                for own in &sub.items {
+                    let (name, icon) = match own {
+                        MenuItem::Action(action) => (action.text.replace('&', ""), action.icon),
+                        MenuItem::Menu(inner) => (inner.title.replace('&', ""), inner.icon),
+                        MenuItem::Section(_) | MenuItem::Separator => continue,
+                    };
+                    if icon == sub.icon {
+                        clashes.push(format!("{} > {name}: {icon}", sub.title.replace('&', "")));
+                    }
+                }
+                walk(sub, clashes, seen);
+            }
+        }
+        let mut clashes = Vec::new();
+        let mut seen = 0;
+        for menu in &window.composed().menus {
+            walk(menu, &mut clashes, &mut seen);
+        }
+        // File's three, View's eight with the toolbars' Place menus, Draw's four families,
+        // Terrain's three: the submenus the audit named are among them.
+        assert!(seen >= 20, "the premise: the menu bar's submenus ({seen})");
+        assert!(clashes.is_empty(), "submenus showing an item's icon: {clashes:?}");
+    }
+
+    /// The icon of the item named `name` wherever it is in the menu bar: an action, or a submenu
+    /// by its own name.
+    fn icon_of(window: &MainWindow, name: &str) -> &'static str {
+        fn find(menu: &Menu, name: &str) -> Option<&'static str> {
+            menu.items.iter().find_map(|item| match item {
+                MenuItem::Action(action) if action.name == name => Some(action.icon),
+                MenuItem::Menu(sub) if sub.name == name => Some(sub.icon),
+                MenuItem::Menu(sub) => find(sub, name),
+                MenuItem::Action(_) | MenuItem::Section(_) | MenuItem::Separator => None,
+            })
+        }
+        window
+            .composed()
+            .menus
+            .iter()
+            .find_map(|menu| find(menu, name))
+            .unwrap_or_else(|| panic!("the menu bar has an item {name}"))
+    }
+
+    #[test]
+    fn two_different_commands_the_menu_audit_found_sharing_an_icon_each_show_their_own() {
+        // The menu audit of 2026-12-09 (`--check-menus`): each pair showed one icon in two places
+        // of the menu bar, so the commands were told apart only by their words. View > Toolbars'
+        // toggles (their bar's first button), the Window menu's views and the numbered lists share
+        // by design and are not here; a submenu and its own items are the test above.
+        let window = MainWindow::new();
+        let plan_shown = menu(&window, "viewKindMenu")
+            .actions()
+            .into_iter()
+            .find(|action| action.text.replace('&', "") == "Plan")
+            .map(|action| action.icon)
+            .expect("Active Viewport Shows has Plan");
+        assert_ne!(icon_of(&window, "viewPaperScale"), plan_shown, "Paper Style Scale and Plan");
+        for (one, other) in [
+            ("fileRunScript", "viewPanelCommandLine"),
+            ("utilityCheck", "datasetInformation"),
+            ("utilityDraw", "formatStyles"),
+            ("utilityRegrade", "formatGlobalModify"),
+            ("viewPanelLayers", "formatLayers"),
+            ("viewToolBarsReset", "viewResetLayout"),
+            ("utilityClearance", "terrainSectionAlongSelection"),
+            ("terrainAlignmentManager", "terrainSectionAlongAlignment"),
+            ("viewSnap", "viewSnapModes"),
+            ("viewSurfacesPanel", "terrainSurfacesPanel"),
+            ("surveyExport", "utilityWriteSchedule"),
+            ("surveyInverse", "utilityVerify"),
+            ("surveyJobs", "surveyPointReport"),
+            ("surveyJobs", "utilityReport"),
+            ("surveyPointReport", "utilityReport"),
+            ("actionVerticesPanel", "draw.vertex.edit"),
+        ] {
+            let (mine, theirs) = (icon_of(&window, one), icon_of(&window, other));
+            assert!(katana_window::icons::is_named_icon(mine), "{one}: {mine:?}");
+            assert_ne!(mine, theirs, "{one} and {other}");
+        }
+        // The Subsurface Utilities items are the Utilities discipline's, which had no icon.
+        for name in [
+            "utilityDraw",
+            "utilityReport",
+            "utilityVerify",
+            "utilityClearance",
+            "utilityCheck",
+            "utilityRegrade",
+            "utilityWriteSchedule",
+        ] {
+            assert_eq!(
+                katana_window::icons::named_icon_discipline(icon_of(&window, name)),
+                Some(katana_window::icons::Discipline::Utilities),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_toolbars_item_shows_its_first_buttons_icon() {
         // Each toggle of View > Toolbars shows the icon of its bar's first button, so a bar is
         // found by its look: File's New, Draw's Select, GIS's Import Vector Data.

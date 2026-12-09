@@ -329,7 +329,7 @@ mod program {
             console.err,
             "session restore: held\n\
              shortcuts: 12 key sequences, each reaching one thing\n\
-             menus: 7 items, each with an icon and a status tip\n\
+             menus: 7 items, each with an icon of its own and a status tip\n\
              toolbar fit 1366x768: held\n\
              toolbar fit 1920x1080: held\n\
              toolbar button EditToolBar > editUndo: sign clear of its icon\n\

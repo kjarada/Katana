@@ -548,7 +548,7 @@ first. The same rule is enforced by the shared point-edit operation, not
 just by hiding a handle.
 
 Double-click the leader, or right-click **Edit Leader...**, to open its form
-in **Annotate > Leaders...**. The **Position** group chooses Arrow tip, a
+in **Annotate > Leader Manager...**. The **Position** group chooses Arrow tip, a
 bend or Note end and accepts exact Easting and Northing values in model
 units. Choosing another point only shows its coordinates; it is not an edit.
 **Apply** combines changed coordinates and appearance into one `LEADER SET`
@@ -887,8 +887,8 @@ the way to build and check a template against the data before making them:
   template naming what only a leader has (`type`, `vertices`, a surface) is
   made with but cannot be saved; the window says so.
 
-In the window, Annotate > **Attribute Leaders...** (`annotateAttributeLeaders`)
-opens the Leaders manager on its **Attribute Template** tab ("In the window").
+In the window, Annotate > **Leader Manager...** (`annotateLeaders`), its
+**Attribute Template** tab ("In the window").
 
 ### Keeping notes apart
 
@@ -1261,14 +1261,16 @@ A double click on a label in the plan view opens Edit Label on it
 triggers `annotateEditText` for a text; `docs/desktop.md`, "Double click to
 edit").
 
-**Leaders.** Under the Annotate menu's tools, four entries open the Leaders
-manager (`LeaderManagerDialog`, `crates/katana_window/src/annotation/leader_manager.rs`,
-the dialog `leaderManagerDialog`) on one of its tabs: **Leaders...**
-(`annotateLeaders`), **Leaders for Selection...**
-(`annotateLeadersForSelection`), **Arrange Leaders and Balloons...**
-(`annotateArrangeLeaders`) and **Attribute Leaders...**
-(`annotateAttributeLeaders`), each given a menu letter the tools have not taken
-(`AnnotationWorkbench::add_leader_actions`). It is the smart leaders' front end
+**Leaders.** Under the Annotate menu's tools, one entry, **Leader
+Manager...** (`annotateLeaders`, given a menu letter the tools have not taken,
+`AnnotationWorkbench::add_leader_actions`), opens the Leaders manager
+(`LeaderManagerDialog`, `crates/katana_window/src/annotation/leader_manager.rs`,
+the dialog `leaderManagerDialog`) on its Leader tab; For Selection, Arrange
+and Attribute Template are its other tabs. Until 2026-12-09 four entries -
+Leaders..., Leaders for Selection..., Arrange Leaders and Balloons... and
+Attribute Leaders... - opened the one dialog each on a tab, four icons in the
+menu for one manager, which the owner found was the same thing four times;
+**rejected**, keeping them as a submenu, still four items for one dialog. It is the smart leaders' front end
 and changes NOTHING itself: every button builds the `LEADER` or `BALLOON` line a
 person would type - shown as it ran in the read-only `leaderLine` - and hands
 it to the window's one executor (`docs/desktop.md`, "One executor: the command
@@ -1320,9 +1322,7 @@ matched=2`) is shown beside the report (`leaderForScopeReport`). On Arrange
 they choose the leaders to line up, and **Only the balloons Apply to takes**
 (`balloonRenumberScoped`, unticked to begin with) the balloons to number
 again; unticked, every numbered balloon is, as it always was. The tab is still
-named For Selection and its menu item "Leaders for Selection..."
-(`annotateLeadersForSelection`): the selection is what it begins with, and the
-names are what the headless tests and shortcuts know it by.
+named For Selection: the selection is what it begins with.
 
 * **Leader**: every leader in the drawing, by what it says, and a form for the
   chosen one, which follows the drawing's selection. The form says what the
@@ -1590,7 +1590,7 @@ it skipped dimensions, and so does the archive exporter.
 | `crates/katana_app/tests/mcp/mcp_server.rs` | `mcp_server::the_leaders_tool_gives_what_each_leader_says_and_the_presets`, and `mcp_server::the_leaders_tool_takes_a_scope_and_filter_and_says_how_many_leaders_it_took`: a layer, an area given alone, a filter, a scope that takes none giving none, a filter alone on the selection, and the refusals (ids with a scope, a layer that is not there, VIEW, an area that is not four numbers) |
 | `crates/katana_cad/tests/annotation_drawing_verbs/leader_scope.rs` | the leader verbs over the shared scope and filter, each value worked out by hand: LIST (a layer, an area, a filter, the selection, the window's view with its hidden layers), VALUES, SET, FREEZE, DETACH, PROP (two leaders on one pit set it once), ALIGN, FOR and BALLOON FOR and RENUMBER; ATTRIBUTES (every value across a scope, counted, an example) and FOR's PREVIEW (what each would say, nothing made, what Make then makes; a layer called preview); SPREAD (crowded notes apart, checked by a box test of its own, one step, a clear note not moved) and FOR's `spread=` (what it moved said; 200 notes on one point, more than the search has places for, the ones it could not clear named by id and every other clear; notes clear level in the model spread for the turned view they are read in, and `viewrotation=` the rotation a sheet's plan has; a note on a text or a pinned label moved to the ring's first clear place, worked out by hand (`leader_scope::a_note_on_a_text_or_a_label_is_moved_off_it_like_a_note_on_a_note`), a note across a line moved off it where there is room, one with lines everywhere left exactly where it was, no step, and counted `online=` and not `overlapping=` by SPREAD and FOR, and notes among words and lines spread the same way again after an undo); a scope that takes nothing is said and never means "all"; the refusals (ids with a scope, two scopes, a missing layer, VIEW headless, an edit of an empty selection); a WHERE key after WHERE is the condition; `SURFACE RENAME` rewriting the notes that read the surface in its one undo step (any case, steps and doubled braces kept, a locked layer or an unwritable name left and warned), `ALIGN DELETE`'s warning, `rename_leader_reads` for an alignment, `rename_template_fields`; the anchor words the dialog writes read back as the same place; and the JSON writer handed a byte that is not UTF-8 |
 | `tests/cli/CMakeLists.txt` | `cli.leaders_take_a_scope_and_say_how_many_they_took`, `cli.leaders_named_by_id_and_by_scope_are_refused`, `cli.balloons_of_one_layer_are_numbered_again_by_scope`; `tests/cli/geo/leaders.cmake` adds `cli.renaming_a_surface_moves_its_leaders_and_removing_it_warns` |
-| `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor (inside an open `{=` as bare names, an expression built so), a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, the Attribute Template tab (attributes across the data, a template built with its buttons, previewed for each entity, saved as a label style, made into leaders that read it, saved again, its delete refused while read), each menu entry's tab |
+| `crates/katana_window/tests/annotation/leader_manager.rs` | the Leaders manager driven by control name and by its widgets' own edits: the form, the template checked and previewed, only what changed applied (values the widgets cannot hold kept), the note kind switched and back, a style's template read afresh, values double-clicked in at the cursor (inside an open `{=` as bare names, an expression built so), a label style's look lent, set back, kept when typed over and lent exactly, and lent anew when the style comes or goes, attributes set, attach (past a dimension, waiting for Apply, again no step) and along, several leaders at once, freeze and detach waiting for Apply, following the selection, undo and a replaced drawing, For Selection's preview for the first with a place, its look and a style's, and placing, numbered balloons kept circles, Arrange, the Attribute Template tab (attributes across the data, a template built with its buttons, previewed for each entity, saved as a label style, made into leaders that read it, saved again, its delete refused while read) |
 | `crates/katana_window/tests/annotation/leader_manager_lines.rs` | the Leaders manager hands lines to the executor and changes nothing itself: the options of a change written exactly (2.3456 not cut), a note's line break and backslash, a double quote refused with a sentence naming the field and nothing run, an untouched form running no line, no executor said, each button's line (SET of only what changed, FREEZE, DETACH, ATTACH along, PROP, FOR, BALLOON FOR, ALIGN, RENUMBER), the list and the For Selection and Arrange tabs taking a layer, a filter or the whole drawing from the shared controls, the reply's report, and the turn of the plan view in use written as `viewrotation=` into Spread Overlapping Notes', For Selection's kept-apart and the Attribute Template's lines, and none when it is not turned (`leader_manager_lines::keeping_notes_apart_writes_the_turn_of_the_view_in_use_and_none_for_one_not_turned`) |
 | `crates/katana_dxf/tests/writer.rs` | paper-sized text at the scale, drawn annotation, labels with no room |
 | `crates/katana_window/tests/plan_painting/leader_preview.rs` | a smart leader painted as a preview or a grip drag with the drawing it reads says its note, a plain one and one whose target is gone are as they were |
@@ -1673,8 +1673,7 @@ it skipped dimensions, and so does the archive exporter.
   the alignments' definitions; not measured on a drawing of hundreds of
   alignments.
 * **The Annotate menu has more items than letters.** With the six preset
-  tools, Edit Label..., Leaders..., Leaders for Selection..., Arrange... and
-  Attribute Leaders...
+  tools, Edit Label... and Leader Manager...
   have no menu letter of their own (none is shared:
   `qt_every_shortcut_and_menu_letter_reaches_one_thing_headless`), and the
   Annotate toolbar down the left edge is six buttons longer.

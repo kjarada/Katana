@@ -24,7 +24,7 @@ mod icons {
         // the list does.
         let icons = all_icons();
         // The last enumerator, which moves whenever an icon is added at the end.
-        assert_eq!(icons.len(), Icon::SheetCopy as usize + 1);
+        assert_eq!(icons.len(), Icon::SheetArrange as usize + 1);
         for (index, icon) in icons.iter().enumerate() {
             assert_eq!(*icon as usize, index);
         }
@@ -264,8 +264,9 @@ mod icons {
         // Not a name in the set: no discipline, as paint_named_icon paints nothing for it.
         assert_eq!(named_icon_discipline("NoSuchIcon"), None);
         assert_eq!(named_icon_discipline(""), None);
-        // Every discipline with a hue colours some icon, but Utilities: its menu items borrow
-        // other disciplines' icons until they have their own (docs/desktop.md, "Not done").
+        // Every discipline with a hue colours some icon. Utilities was the one that did not until
+        // the menu audit of 2026-12-09: its menu items borrowed the icons of the commands they
+        // resembled, each in that command's hue.
         for (discipline, _) in hues() {
             let used = all_icons()
                 .iter()
@@ -273,7 +274,7 @@ mod icons {
                 || tools
                     .iter()
                     .any(|tool| tool_discipline(&tool.id) == discipline);
-            assert_eq!(used, discipline != Discipline::Utilities, "{discipline:?}");
+            assert!(used, "{discipline:?} colours no icon");
         }
     }
 
@@ -380,13 +381,15 @@ mod icons {
             assert_eq!((disabled.create, disabled.remove), (grey, grey));
         }
         // On the canvas: GIS's Buffer shows teal at rest and active, Survey's Inverse green,
-        // a draw tool's circle cyan, and none of them a pixel of another discipline's hue.
+        // a draw tool's circle cyan, a utility schedule drawn yellow, and none of them a pixel of
+        // another discipline's hue.
         for (name, discipline) in [
             ("GisBuffer", Discipline::Gis),
             ("SurveyInverse", Discipline::Survey),
             ("draw.circle", Discipline::Drafting),
             ("annotate.text", Discipline::Annotation),
             ("Sheets", Discipline::Plotting),
+            ("UtilityDraw", Discipline::Utilities),
         ] {
             let hue = discipline.hue().expect("a coloured discipline");
             for mode in [IconMode::Normal, IconMode::Active] {

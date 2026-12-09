@@ -3078,13 +3078,16 @@ if(KATANA_TEST_WINDOW)
             -P "${PROJECT_SOURCE_DIR}/tools/check_screenshot.cmake")
     # Every menu item, in every submenu, has an icon to find it by and a
     # status tip saying what it does (--check-menus, MainWindow::menuGaps):
-    # until 2026-09-26 sixty of them had neither or one.
+    # until 2026-09-26 sixty of them had neither or one. Since 2026-12-09 the
+    # icon is its own: no two different commands, and no submenu and one of
+    # its items, show one icon (45 did, the utilities borrowing Global
+    # Modify's and Styles', the submenus their first item's).
     add_test(NAME qt_every_menu_item_has_an_icon_and_a_status_tip_headless
         COMMAND ${CMAKE_COMMAND}
             "-DAPP=${KATANA_PROGRAM_katana}"
             "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/no_such_project"
             "-DCHECK_MENUS=ON"
-            "-DEXPECT=menus: [0-9]+ items, each with an icon and a status tip"
+            "-DEXPECT=menus: [0-9]+ items, each with an icon of its own and a status tip"
             "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/menus_headless.png"
             -P "${PROJECT_SOURCE_DIR}/tools/check_screenshot.cmake")
     # Every toolbar along the top shows all its actions at a laptop's width and

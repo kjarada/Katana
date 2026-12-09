@@ -670,8 +670,9 @@ impl SheetEditor {
     /// (its items sheetMatchScale_<viewport id>, or sheetMatchScaleNone, listed as the menu is
     /// made), sheetFitToContent and sheetRotateToBestFit.
     pub fn arrange_menu(&self, host: &dyn Host) -> Menu {
-        // Its own icon on the sheet editor's toolbar, as Add View and Tile have.
-        let mut menu = Menu::new("sheetArrangeMenu", "Arrange").icon("ArrangeLeaders").action(
+        // Its own icon on the sheet editor's toolbar, as Add View and Tile have: a sheet's views
+        // aligned (it had Annotate's Arrange Leaders', which arranges notes, not views).
+        let mut menu = Menu::new("sheetArrangeMenu", "Arrange").icon("SheetArrange").action(
             Action::new("sheetArrangeAuto", "Auto Arrange")
                 .tip("Move the views apart so none overlaps, the main view keeping its place"),
         );

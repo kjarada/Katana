@@ -144,7 +144,7 @@ impl SurveyWorkbench {
             action(
                 "surveyJobs",
                 "Survey &Jobs...",
-                "SurveyPointReport",
+                "SurveyJobs",
                 "The field files imported as survey jobs: their reports, and adjusting them again",
             ),
             action(

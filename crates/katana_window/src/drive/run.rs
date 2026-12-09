@@ -771,7 +771,7 @@ fn screenshot(
             return 1;
         }
         console.err(&format!(
-            "menus: {items} items, each with an icon and a status tip\n"
+            "menus: {items} items, each with an icon of its own and a status tip\n"
         ));
     }
     if !switches.tool_bar_fit_sizes.is_empty()

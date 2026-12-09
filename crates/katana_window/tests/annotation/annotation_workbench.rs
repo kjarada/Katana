@@ -80,7 +80,7 @@ mod leader_manager {
     use super::*;
 
     #[test]
-    fn the_annotate_menu_opens_it_on_each_tab_with_letters_of_its_own() {
+    fn the_annotate_menu_opens_it_by_one_entry_and_its_tabs_reach_the_rest() {
         let mut host = interpreter_host();
         let mut window = WorkbenchHost::new(AnnotationWorkbench::new(host.document()));
         // An Annotate menu whose tools have taken L and A already.
@@ -90,63 +90,49 @@ mod leader_manager {
         window.workbench.add_leader_actions(&annotate);
         let added = window.workbench.annotate_menu();
         let mut letters: Vec<String> = Vec::new();
-        let mut names: Vec<String> = Vec::new();
         for action in annotate.actions().into_iter().chain(added.actions()) {
             let at = action
                 .text
                 .find('&')
                 .unwrap_or_else(|| panic!("{} has a menu letter", action.text));
             letters.push(action.text[at + 1..at + 2].to_uppercase());
-            names.push(action.name.clone());
         }
         letters.sort();
         letters.dedup();
-        // Annotate, Leader, Aligned Dimension and the manager's four entries: one more since
-        // Attribute Leaders... came (2026-12-08).
-        assert_eq!(letters.len(), 6, "every item its own letter");
-        for name in [
-            "annotateLeaders",
-            "annotateLeadersForSelection",
-            "annotateArrangeLeaders",
-            "annotateAttributeLeaders",
-        ] {
-            assert!(names.iter().any(|listed| listed == name), "{name}");
-        }
-        // Each item opens the one kept dialog on its own tab.
+        // Annotate's two tools and the manager's ONE entry, each its own letter: four entries
+        // opened the one dialog until 2026-12-09, four icons for one manager.
+        assert_eq!(letters.len(), 3, "every item its own letter");
+        let names: Vec<String> = added.actions().iter().map(|a| a.name.clone()).collect();
+        assert_eq!(names, ["annotateLeaders"]);
+        // It opens the one kept dialog on the Leader tab, and the tabs reach the rest.
         let mut harness = Harness::new();
-        let mut kept: Option<usize> = None;
-        for (name, tab) in [
-            ("annotateArrangeLeaders", "Arrange"),
-            ("annotateLeadersForSelection", "For Selection"),
-            ("annotateAttributeLeaders", "Attribute Template"),
-            ("annotateLeaders", "Leader"),
-        ] {
-            window
-                .trigger(&mut host, name)
-                .unwrap_or_else(|error| panic!("{name}: {}", error.describe()));
-            draw(&mut harness, &mut window, &mut host);
-            let shown = window
-                .workbench
-                .leader_manager()
-                .map(|dialog| std::ptr::from_ref(dialog) as usize)
-                .unwrap_or_else(|| panic!("{name}: no Leaders manager"));
-            assert!(
-                kept.is_none_or(|before| before == shown),
-                "{name}: one kept instance"
-            );
-            kept = Some(shown);
-            assert!(harness.target_record("leaderManagerDialog").is_some(), "{name}");
-            assert_eq!(
-                harness
-                    .control("leaderTabs")
-                    .unwrap_or_else(|| panic!("{name}: no tabs"))
-                    .value,
-                tab,
-                "{name}"
-            );
-        }
+        window
+            .trigger(&mut host, "annotateLeaders")
+            .unwrap_or_else(|error| panic!("{}", error.describe()));
+        draw(&mut harness, &mut window, &mut host);
+        let shown = window
+            .workbench
+            .leader_manager()
+            .map(|dialog| std::ptr::from_ref(dialog) as usize)
+            .unwrap_or_else(|| panic!("no Leaders manager"));
+        assert!(harness.target_record("leaderManagerDialog").is_some());
+        assert_eq!(
+            harness
+                .control("leaderTabs")
+                .unwrap_or_else(|| panic!("no tabs"))
+                .value,
+            "Leader"
+        );
         let again = std::ptr::from_ref(window.workbench.show_leaders(&mut host, 2)) as usize;
-        assert_eq!(Some(again), kept);
+        assert_eq!(again, shown, "one kept instance");
+        draw(&mut harness, &mut window, &mut host);
+        assert_eq!(
+            harness
+                .control("leaderTabs")
+                .unwrap_or_else(|| panic!("no tabs"))
+                .value,
+            "Arrange"
+        );
     }
 }
 

@@ -1510,6 +1510,72 @@ seen in the accent and the eye's arrow coming at it, and an isometric one the
 cube with the arrow from its corner. `icons::the_list_holds_every_icon_once_and_each_paints_something`
 holds `all_icons` to every enumerator, in order, each painting at 16 px.
 
+**Each menu item's icon is its own (2026-12-09).** The owner: "make
+intuitive icons in all the submenus not just the toolbars". The menu audit
+(`--check-menus`) lists every icon two different menu items show, and found
+these: commands that borrowed another's icon (Run Script the Command Line
+panel's, the Subsurface Utilities items Styles', Point Report's, Inverse's,
+Section's, Dataset Info's, Global Modify's and Survey Export's, Survey Jobs
+and the utility report Point Report's, Alignment Manager Cut Section Along
+Alignment's, Paper Style Scale the plan view's, Reset Toolbars Reset Window
+Layout's, View > Panels > Layers and Vertices the Layer Manager's and Edit
+Vertices', Terrain > Surfaces Panel the panel toggle's), and submenus that
+showed their first item's (File > Import and Export, Recent Scripts, Snap
+Modes, Meshes Seen from Above, Viewport Layout, Active Viewport Shows,
+Standard 3D Views, Terrain > Analysis and DEM, Draw > Arc, Circle, Ellipse
+and Vertices). Each now draws what it does, in the same language - 30 icons
+in `icons.rs`, from `RunScript` to `SheetArrange`:
+
+- a submenu a mark of what it holds, never its first item's picture: Import's
+  and Export's trays for File's two (their Import Any File and Export
+  Drawing items a file's page and a drawing's sheet with the arrow down the
+  right, as the GIS data's have it; the File toolbar's two buttons are the
+  same actions and show the same, and the Reference Data panel's Import
+  button, which does what Import Any File does, shows its icon), Snap Modes
+  four snap marks two on and two off, Meshes Seen from Above the eye's arrow
+  down on a mesh, Viewport Layout the window's divide with arrows, Active
+  Viewport Shows an eye in a view, Standard 3D Views a cube with the orbit
+  about it, Analysis a hill under a lens, DEM a grid of heights over a hill;
+- Draw's family submenus the bare shape the family draws - an arc, a circle,
+  an ellipse, a polyline's vertices as grips - with none of the nodes and
+  picks every tool of the family marks (`tool_menus::family_mark`); a
+  family's toolbar button keeps its first tool's icon, which is what a click
+  on it runs;
+- a panel's toggle the panel's own picture, beside the dialog or tool that
+  shares its subject: View > Panels > Layers the layers listed (the Layer
+  Manager keeps the stack), Vertices a vertex and its table of coordinates.
+  View > Panels > Surfaces and Terrain > Surfaces Panel stay two actions,
+  since one toggles the panel and the other only shows it (the twin tests
+  `surfaces_panel_widget` hold both): the toggle keeps the panel's patch of
+  ground and the Terrain item shows a list of surfaces (`SurfacesList`);
+- the Subsurface Utilities items the Utilities discipline's own, a service
+  drawn as a line - solid or dashed as quality levels A and B draw it - in
+  `discipline_utilities`: Draw Utility Schedule a table over the lines it
+  becomes, the report a page of graded lines, Verify a pothole exposing the
+  detected line with a tick, Clearance the proposed works above a service
+  with the clearance dimensioned, Check Against a Delivery Schema a table
+  with a tick, Regrade a line of two quality levels under the turn of doing
+  it again, Export as a Schedule the lines over a table with Export's arrow;
+- and the rest each its command: Run Script a page with Run's triangle,
+  Recent Scripts' entries (and its "None") a script file under the
+  submenu's prompt and clock, Survey Jobs a field job's folder with a setup
+  and its observations, Alignment Manager tangents, a PI and its curve over
+  a table, Paper Style Scale a sheet with its scale bar (also a plan view's
+  scale button), Reset Toolbars a toolbar with the turn back, and the sheet
+  editor's Arrange a sheet's views aligned to a line (it had Annotate's
+  Arrange Leaders').
+
+What may share, by design: View > Toolbars' toggles and Place submenus show
+their bar's first button, so a bar is found by its look; the Window menu's
+open views show their kind; the entries of a numbered list (Recent Scripts)
+share one icon among themselves, and a list's disabled placeholder the
+entries'; items with the same words (each
+toolbar's Dock Left) are the same choice for another bar. Everything else is
+an icon of its own: `menu_texts::no_submenu_shows_the_icon_of_one_of_its_own_items`
+and `menu_texts::two_different_commands_the_menu_audit_found_sharing_an_icon_each_show_their_own`
+hold the pairs the audit found, and
+`icons::no_two_icons_of_the_set_paint_the_same_picture` the set.
+
 **The contact sheet earned its keep at once.** The first application icon had
 the handle running UP the blade with the guard at the pommel - a sign error in
 the tangent - and the Circle tool read as a minus sign in a ring. Both were
@@ -2178,7 +2244,7 @@ a graphical object (1.4.11), and the least here is 5.8:1.
 | Terrain | surfaces, their editing, styles and analysis, sections, volumes | `discipline_terrain` | `#c9983f` | 0.71 0.12 79 | 5.8:1 |
 | GIS | GIS data in and out, processing, reference and online data | `discipline_gis` | `#43cdba` | 0.77 0.12 182 | 7.7:1 |
 | BIM and roads | templates, corridors, road objects, the road model, IFC | `discipline_roads` | `#fc9664` | 0.77 0.14 46 | 7.0:1 |
-| Utilities | (none yet; below) | `discipline_utilities` | `#e0d159` | 0.85 0.14 102 | 9.7:1 |
+| Utilities | the Survey menu's Subsurface Utilities items | `discipline_utilities` | `#e0d159` | 0.85 0.14 102 | 9.7:1 |
 | Plotting | Plot, Sheets, Plot Sheets, Export View as Image | `discipline_plotting` | `#a6c1d9` | 0.80 0.05 245 | 8.1:1 |
 | Format | layers, styles, symbols, codes, annotation styles, Purge, Global Modify | `discipline_format` | `#eb8ec4` | 0.76 0.13 345 | 6.6:1 |
 
@@ -2241,15 +2307,12 @@ the text colour at rest, the accent while active - were rewritten to the
 owner's ask: the accent is still in no icon at rest, and is still the bright
 tone of an active General icon.
 
-**Not done.** Utilities has a hue and no icon: the Survey menu's Subsurface
-Utilities items borrow the icons of the commands they resemble
-(`crates/katana_window/src/survey/utility_workbench.rs`: Styles, Point Report,
-Inverse, Section, Dataset Info, Global Modify, Survey Export), and each keeps
-that command's discipline. Giving them icons of their own, drawn in the line
-language with the bright part in `discipline_utilities`, would colour them.
-The catalogue's tools take their discipline from their id's family; a tool
-whose id does not begin with its menu's family would need the catalogue's
-category passed to the painter instead.
+**Not done.** The catalogue's tools take their discipline from their id's
+family; a tool whose id does not begin with its menu's family would need the
+catalogue's category passed to the painter instead. (Utilities had a hue and
+no icon until 2026-12-09, its items borrowing the icons of the commands they
+resembled; they have their own now, "Each menu item's icon is its own"
+above.)
 
 ## The workspace: every view is a dock, and each has its own layers
 

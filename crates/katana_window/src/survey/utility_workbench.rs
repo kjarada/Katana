@@ -79,7 +79,7 @@ struct ToolAction {
 const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     ToolAction {
         tool: UtilityTool::Draw,
-        icon: "FormatStyles",
+        icon: "UtilityDraw",
         text: "Draw &Utility Schedule...",
         tip: "Grade a utility schedule by AS 5488 quality level and add it to the drawing: a layer \
               for each type and level, a linetype for each level, a point at each located vertex - \
@@ -88,7 +88,7 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     },
     ToolAction {
         tool: UtilityTool::Report,
-        icon: "SurveyPointReport",
+        icon: "UtilityReport",
         text: "Utility Investigation Rep&ort...",
         tip: "Grade a utility schedule by AS 5488 quality level: each service's length at each \
               level, depth of cover, and what is claimed better than its evidence supports",
@@ -96,7 +96,7 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     },
     ToolAction {
         tool: UtilityTool::Verify,
-        icon: "SurveyInverse",
+        icon: "UtilityVerify",
         text: "Verify Detections A&gainst Exposures...",
         tip: "Compare the QL-B detections with the QL-A exposures that check them, in plan and \
               level",
@@ -104,7 +104,7 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     },
     ToolAction {
         tool: UtilityTool::Clearance,
-        icon: "Section",
+        icon: "UtilityClearance",
         text: "Clearance of Proposed &Works...",
         tip: "Clearance of proposed works from each service, widened by its quality level's \
               tolerance",
@@ -112,7 +112,7 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     },
     ToolAction {
         tool: UtilityTool::Check,
-        icon: "DatasetInfo",
+        icon: "UtilityCheck",
         text: "Check Against a Delivery Sc&hema...",
         tip: "Check a utility schedule against a client's delivery schema: mandatory attributes \
               and their value lists",
@@ -120,7 +120,7 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     },
     ToolAction {
         tool: UtilityTool::Regrade,
-        icon: "GlobalModify",
+        icon: "UtilityRegrade",
         text: "Regrade Draw&n Utilities...",
         tip: "Grade the drawn utility lines in a scope again from their points as they are now - \
               moved, levels or methods edited - and draw their runs again: one undo step",
@@ -128,7 +128,7 @@ const ACTIONS: [ToolAction; UTILITY_TOOL_COUNT] = [
     },
     ToolAction {
         tool: UtilityTool::Schedule,
-        icon: "SurveyExport",
+        icon: "UtilitySchedule",
         text: "E&xport Drawn Utilities as a Schedule...",
         tip: "Write the drawn utility lines in a scope as a schedule (.csv) that reads back \
               exactly: a drawing edited in CAD made a deliverable",

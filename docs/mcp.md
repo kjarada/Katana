@@ -135,7 +135,7 @@ Leader records from `katana_leaders` and `LEADER LIST JSON` may also include
 landing direction. Its absence retains the usual direction inferred from
 the leader geometry.
 
-Labelling data from its attributes is the window's Attribute Leaders tab in
+Labelling data from its attributes is the window's Attribute Template tab (Annotate > Leader Manager...) in
 lines, and `katana_leaders`' description says so: `LEADER ATTRIBUTES <scope>`
 lists every value a template can name across the entities the scope takes,
 with counts and an example; `LEADER FOR <scope> template="..." PREVIEW` says

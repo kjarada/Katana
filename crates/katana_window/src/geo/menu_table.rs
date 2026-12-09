@@ -54,11 +54,15 @@ use crate::host::{Host, JobId, VerbOutcome};
 /// menu, and GeoMenus.EveryItemTheLanesAddHasALetterOfItsOwn an item with none.
 const ANALYSIS: &str = "A&nalysis";
 const ANALYSIS_MENU: &str = "terrainAnalysisMenu";
+/// The submenu's own mark, a hill under a lens: it showed Contours', its first item's.
+const ANALYSIS_ICON: &str = "TerrainAnalysis";
 const ANALYSIS_TIP: &str = "Contours, shading, slope, statistics by area, drape and viewshed of a \
                             surface or an elevation raster";
 /// D&EM: D is Surface From Drawing's and M Alignment Manager's in the Terrain menu.
 const DEM: &str = "D&EM";
 const DEM_MENU: &str = "terrainDemMenu";
+/// The submenu's own mark, a grid of heights: it showed Grid Points to DEM's, its first item's.
+const DEM_ICON: &str = "Dem";
 const DEM_TIP: &str = "Grid survey points to a DEM, and mosaic, clip, fill, footprint, reproject \
                        or difference DEMs";
 
@@ -318,7 +322,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         ANALYSIS,
         ANALYSIS_MENU,
-        "TerrainContours",
+        ANALYSIS_ICON,
         ANALYSIS_TIP,
         terrain_item(
             CONTOURS,
@@ -332,7 +336,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         ANALYSIS,
         ANALYSIS_MENU,
-        "TerrainContours",
+        ANALYSIS_ICON,
         ANALYSIS_TIP,
         terrain_item(
             SHADING,
@@ -347,7 +351,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         ANALYSIS,
         ANALYSIS_MENU,
-        "TerrainContours",
+        ANALYSIS_ICON,
         ANALYSIS_TIP,
         terrain_item(
             SLOPE,
@@ -362,7 +366,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         ANALYSIS,
         ANALYSIS_MENU,
-        "TerrainContours",
+        ANALYSIS_ICON,
         ANALYSIS_TIP,
         terrain_item(
             ZONAL,
@@ -376,7 +380,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         ANALYSIS,
         ANALYSIS_MENU,
-        "TerrainContours",
+        ANALYSIS_ICON,
         ANALYSIS_TIP,
         terrain_item(
             DRAPE,
@@ -391,7 +395,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         ANALYSIS,
         ANALYSIS_MENU,
-        "TerrainContours",
+        ANALYSIS_ICON,
         ANALYSIS_TIP,
         terrain_item(
             VIEWSHED,
@@ -406,7 +410,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         DEM,
         DEM_MENU,
-        "GridDem",
+        DEM_ICON,
         DEM_TIP,
         terrain_item(
             GRID,
@@ -421,7 +425,7 @@ pub fn build_geo_menus(menus: &mut GeoMenus, dialogs: &mut GeoMenuDialogs) {
     menus.add_to_terrain(
         DEM,
         DEM_MENU,
-        "GridDem",
+        DEM_ICON,
         DEM_TIP,
         terrain_item(
             DEM_TOOLS,
