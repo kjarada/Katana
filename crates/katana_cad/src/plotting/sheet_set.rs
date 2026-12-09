@@ -236,6 +236,10 @@ pub struct Viewport {
     /// set whose alignment only lays the tiles out (a utility investigation's
     /// corridor), which no reader of the plans should take for a feature.
     pub alignments: bool,
+    /// Plan and key plan: a point with no symbol drawn as its small cross, a
+    /// survey shot's mark. Off, only points with a symbol (a pit, a valve) are
+    /// drawn: a plan set's sheets do not show every shot along a service.
+    pub point_marks: bool,
 }
 
 impl Default for Viewport {
@@ -267,6 +271,7 @@ impl Default for Viewport {
             series: String::new(),
             emphasis: String::new(),
             alignments: true,
+            point_marks: true,
         }
     }
 }

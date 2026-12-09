@@ -169,6 +169,8 @@ pub(super) struct TemplateTab {
     pub(super) every: f64,
     /// Model metres, 0 off: lines shorter get none (minlength=).
     pub(super) min_length: f64,
+    /// Model metres, 0 off: a note saying what one made this near says is not made (repeat=).
+    pub(super) repeat: f64,
     check: String,
     check_error: bool,
     attributes: Vec<Vec<String>>,
@@ -199,6 +201,7 @@ impl TemplateTab {
             length: spin_value(&FOR_LENGTH, options.length),
             every: 0.0,
             min_length: 0.0,
+            repeat: 0.0,
             check: String::new(),
             check_error: false,
             attributes: Vec::new(),
@@ -262,6 +265,7 @@ impl TemplateTab {
             length: self.length,
             every: (self.every > 0.0).then_some(self.every),
             min_length: (self.min_length > 0.0).then_some(self.min_length),
+            repeat: (self.repeat > 0.0).then_some(self.repeat),
             ..LeadersForOptions::default()
         }
     }
@@ -471,6 +475,7 @@ impl TemplateTab {
             LeaderAlong {
                 every: self.every,
                 min_length: self.min_length,
+                repeat: self.repeat,
             },
             self.spread.then_some(spread),
         )
@@ -713,6 +718,15 @@ impl TemplateTab {
                             ui,
                             "leaderTemplateMinLength",
                             &mut self.min_length,
+                            ALONG_METRES,
+                        )
+                        .changed();
+                    });
+                    form.row("Skip a note repeated within", |ui| {
+                        changed |= controls::spin(
+                            ui,
+                            "leaderTemplateRepeat",
+                            &mut self.repeat,
                             ALONG_METRES,
                         )
                         .changed();

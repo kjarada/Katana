@@ -384,6 +384,33 @@ mod leader_draw {
     }
 
     #[test]
+    fn a_boxed_note_left_of_its_tip_sets_its_lines_flush_left_in_the_same_place() {
+        let model = Model::default();
+        let context = LeaderContext::default();
+        // The last leg heads left, so the note stands left of the landing's end (-2.5, 0).
+        let open = leader(vec![Point2::new(10.0, 0.0), Point2::new(0.0, 0.0)], "AB\nC");
+        let boxed = LeaderGeometry {
+            callout: CalloutShape::Box,
+            ..open.clone()
+        };
+        let measure = estimated_measure();
+        let open = build_leader(&model, &open, 1000.0, &measure, &context);
+        let boxed = build_leader(&model, &boxed, 1000.0, &measure, &context);
+        assert_eq!((open.texts.len(), boxed.texts.len()), (2, 2));
+        // Open, each line ends at the landing: "C" starts right of "AB".
+        assert!(open.texts[1].origin.x > open.texts[0].origin.x + 1.0);
+        // Boxed, both lines start at the block's left edge, and the block still ends short
+        // of the landing's end.
+        near(boxed.texts[0].origin.x, boxed.texts[1].origin.x, 1e-9);
+        let right = boxed.text_boxes[0]
+            .iter()
+            .map(|p| p.x)
+            .fold(f64::MIN, f64::max);
+        assert!(right < -2.5, "{right}");
+        near(boxed.texts[0].origin.x, open.texts[0].origin.x - (1.0 / 3.0) * 2.5, 1e-9);
+    }
+
+    #[test]
     fn an_explicit_landing_direction_does_not_guess_the_note_side_from_the_last_leg() {
         let model = Model::default();
         let context = LeaderContext::default();

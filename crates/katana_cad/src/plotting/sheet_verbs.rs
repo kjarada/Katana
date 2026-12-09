@@ -2203,6 +2203,8 @@ struct GenerateOptions {
     // alignments=: whether the generated plans draw the drawing's
     // alignments; not given, as a new view does (on).
     alignments: Option<bool>,
+    // pointmarks=: whether the generated plans draw a point with no symbol.
+    point_marks: Option<bool>,
     replace: bool,
 }
 
@@ -2212,17 +2214,17 @@ fn generate_keys(kind: &str) -> &'static str {
     match kind {
         "fit" => {
             "paper orientation frame area alignment scale model3d legend interval halfwidth \
-             rotate empty series hidden alignments"
+             rotate empty series hidden alignments pointmarks"
         }
         "grid" => {
-            "paper orientation frame area scale overlap keyplan empty series hidden alignments"
+            "paper orientation frame area scale overlap keyplan empty series hidden alignments pointmarks"
         }
         "strips" => {
             "paper orientation frame alignment scale overlap from to keyplan series hidden \
-             alignments"
+             alignments pointmarks"
         }
         "along" => {
-            "paper orientation frame alignment scale overlap from to series hidden alignments"
+            "paper orientation frame alignment scale overlap from to series hidden alignments pointmarks"
         }
         "profile" => {
             "paper orientation frame alignment scale interval halfwidth model3d legend series \
@@ -2234,7 +2236,7 @@ fn generate_keys(kind: &str) -> &'static str {
         }
         "frames" => "frame series hidden",
         "register" => "paper orientation frame",
-        "overview" => "paper orientation frame series notes scale hidden alignments",
+        "overview" => "paper orientation frame series notes scale hidden alignments pointmarks",
         _ => "",
     }
 }
@@ -2320,6 +2322,7 @@ fn generate_options(kind: &str, args: &[String], frames: &FrameWords) -> Result<
             "empty" => o.empty = Some(on_off(value, key)?),
             "series" => o.series = unescaped(value),
             "alignments" => o.alignments = Some(on_off(value, key)?),
+            "pointmarks" => o.point_marks = Some(on_off(value, key)?),
             "hidden" => {
                 o.hidden = value
                     .split(',')
@@ -2636,7 +2639,13 @@ fn generate_sheets(
 // (LayerOverrides hides a path and all beneath it): a utilities series' plans
 // with the drainage layers hidden, a drainage series' with the rest. A
 // generated key plan of a series outlines that series only.
-fn in_series(sheets: &mut [Sheet], series: &str, hidden: &[String], alignments: Option<bool>) {
+fn in_series(
+    sheets: &mut [Sheet],
+    series: &str,
+    hidden: &[String],
+    alignments: Option<bool>,
+    point_marks: Option<bool>,
+) {
     for sheet in sheets.iter_mut() {
         if !series.is_empty() {
             sheet.series = String::from(series);
@@ -2659,6 +2668,11 @@ fn in_series(sheets: &mut [Sheet], series: &str, hidden: &[String], alignments: 
                 && matches!(viewport.kind, ViewportKind::Plan | ViewportKind::KeyPlan)
             {
                 viewport.alignments = alignments;
+            }
+            if let Some(marks) = point_marks
+                && matches!(viewport.kind, ViewportKind::Plan | ViewportKind::KeyPlan)
+            {
+                viewport.point_marks = marks;
             }
             if viewport.kind == ViewportKind::KeyPlan && !series.is_empty() {
                 viewport.series = String::from(series);
@@ -2793,7 +2807,7 @@ fn generate_overview(document: &mut Document, o: &GenerateOptions) -> Result<Str
         paper,
     };
     let mut overview = vec![overview_sheet(&request)?];
-    in_series(&mut overview, &o.series, &o.hidden, o.alignments);
+    in_series(&mut overview, &o.series, &o.hidden, o.alignments, o.point_marks);
     edit_sheet_set(
         document,
         |set| {
@@ -2901,7 +2915,7 @@ fn generate_verb(
             first.as_str(),
         ));
     }
-    in_series(&mut sheets, &options.series, &options.hidden, options.alignments);
+    in_series(&mut sheets, &options.series, &options.hidden, options.alignments, options.point_marks);
     let count = sheets.len();
     let first_new = if options.replace {
         0
@@ -3194,6 +3208,7 @@ VIEW BESTROTATE id              a plan turned to show most, and scaled to fit
            northstyle=plain|mga|frame (plans and key plans: mga writes the project's MGA zone
            and a GDA mark under the arrow, "Grid North" off MGA; frame follows the sheet's frame)
            alignments=on|off (plans and key plans: the drawing's alignments drawn over them)
+           pointmarks=on|off (plans and key plans: off, a point with no symbol draws nothing)
            legend=this_sheet|whole_set|whole_drawing (legends)  revisions=n|all (revision
            tables)  series=name (key plans: only that series' sheets, "Sheet N", a round scale)
            emphasis=plain|bold|warning|shaded|boxed-magenta|boxed-green (notes)
@@ -3642,6 +3657,15 @@ pub fn set_viewport_option(
             )?;
             edited.alignments = on_off(value, name)?;
         }
+        "pointmarks" => {
+            only_for(
+                viewport,
+                &option,
+                is_plan_like(viewport.kind),
+                "plan and key_plan",
+            )?;
+            edited.point_marks = on_off(value, name)?;
+        }
         "title" => edited.title = unescaped(value),
         "text" => {
             only_for(
@@ -3783,7 +3807,8 @@ pub fn set_viewport_option(
                 ErrorCode::InvalidArgument,
                 "no view option of that name; it is rect, scale, centre, rotation, alignment, \
                  from, to, stations, interval, halfwidth, ve, tilt, north, northstyle, scalebar, \
-                 grid, gridinterval, legend, revisions, series, emphasis, alignments, locked, \
+                 grid, gridinterval, legend, revisions, series, emphasis, alignments, pointmarks, \
+                 locked, \
                  title, text, hide, show, hidden or file",
                 option.word,
             ));
@@ -4087,6 +4112,9 @@ pub fn describe_viewport(viewport: &Viewport) -> String {
         }
         if !viewport.alignments {
             line.push_str(" alignments=off");
+        }
+        if !viewport.point_marks {
+            line.push_str(" pointmarks=off");
         }
     }
     if kind == ViewportKind::Legend {

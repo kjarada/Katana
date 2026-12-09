@@ -5,7 +5,7 @@
 // the cli test cli.utility_planset_* runs them whole.
 
 use katana_cad::utilities::plan_set::{
-    PlanSetRequest, corridor_through, plan_set_lines, plan_set_request,
+    PlanSetRequest, corridor_along, corridor_through, plan_set_lines, plan_set_request,
 };
 use katana_core::ErrorCode;
 use katana_geometry::Point2;
@@ -64,6 +64,28 @@ mod utility_plan_set {
     }
 
     #[test]
+    fn a_corridor_along_a_straight_job_is_its_axis_and_one_along_a_job_that_turns_bends_at_the_turn()
+    {
+        let straight: Vec<Point2> = (0..=50).map(|i| Point2::new(20.0 * f64::from(i), 0.0)).collect();
+        let along = corridor_along(&straight, 5.0, 62.5).expect("a corridor");
+        assert_eq!(along.len(), 2, "{along:?}");
+        let (from, to) = corridor_through(&straight, 5.0).expect("an axis");
+        assert!(along[0].distance_to(from) < 1e-9 && along[1].distance_to(to) < 1e-9, "{along:?}");
+
+        // An L: 1 km east, then 1 km north. The straight axis runs across the
+        // corner's diagonal, 700 m from the turn; the bending one turns within
+        // fifty metres of it.
+        let mut turning: Vec<Point2> = (0..=100).map(|i| Point2::new(10.0 * f64::from(i), 0.0)).collect();
+        turning.extend((1..=100).map(|i| Point2::new(1000.0, 10.0 * f64::from(i))));
+        let bent = corridor_along(&turning, 5.0, 62.5).expect("a corridor");
+        assert!(bent.len() >= 3, "{bent:?}");
+        let corner = Point2::new(1000.0, 0.0);
+        assert!(bent.iter().any(|p| p.distance_to(corner) < 50.0), "{bent:?}");
+        assert!(bent[0].distance_to(Point2::new(0.0, 0.0)) < 100.0, "{bent:?}");
+        assert!(bent[bent.len() - 1].distance_to(Point2::new(1000.0, 1000.0)) < 100.0, "{bent:?}");
+    }
+
+    #[test]
     fn the_lines_note_each_series_outline_the_extent_and_tile_both_series_hiding_the_other() {
         let s = drawn();
         let set = plan_set_lines(
@@ -73,12 +95,13 @@ mod utility_plan_set {
         )
         .unwrap_or_else(|error| panic!("{}", error.describe()));
         let all = set.lines.join("\n");
-        // At 1:500, every 100 m and none under 5 m (the defaults' 0.2 and 0.01 of the scale).
+        // At 1:500, every 100 m and none under 5 m (the defaults' 0.2 and 0.01 of the scale),
+        // and no note repeated within half of every=.
         assert!(
             contains(
                 &all,
                 "LEADER FOR LAYERS utilities labelstyle=svc callout=box every=100 minlength=5 \
-                 spread=on WHERE TYPE=polyline"
+                 repeat=50 spread=on slide=on WHERE TYPE=polyline"
             ),
             "{all}"
         );
@@ -112,7 +135,7 @@ mod utility_plan_set {
                 &all,
                 "GENERATE along alignment=planset scale=500 overlap=10 series=utilities \
                  hidden=\"0,SURVEY SERVICES,extent/investigation,drainage,annotation/drainage\" \
-                 alignments=off replace=on"
+                 alignments=off pointmarks=off replace=on"
             ),
             "{all}"
         );

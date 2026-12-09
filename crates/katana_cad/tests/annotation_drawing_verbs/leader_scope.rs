@@ -846,6 +846,33 @@ mod leader_scope {
     }
 
     #[test]
+    fn repeat_skips_a_note_saying_what_one_made_near_it_says_and_preview_agrees() {
+        let mut s = Session::default();
+        // One service split in three runs, each noted alike, the last 60 m on.
+        s.run("PLINE 0,0 10,0");
+        let a = s.last();
+        s.run("PLINE 10,0 20,0");
+        let b = s.last();
+        s.run("PLINE 70,0 80,0");
+        let c = s.last();
+        let line = format!("LEADER FOR {a} {b} {c} text=MAIN repeat=30");
+        // b's tip is 10 m from a's: skipped; c's is 70 m off: made.
+        let preview = s.run(&format!("{line} PREVIEW"));
+        assert!(preview.contains("preview leaders=2 skipped=1"), "{preview}");
+        assert!(preview.contains("within repeat=30"), "{preview}");
+        let made = s.run(&line);
+        assert!(made.contains("created leaders=2 "), "{made}");
+        let tips: Vec<Point2> = s
+            .document
+            .last_created_entities()
+            .iter()
+            .map(|&id| s.leader(id).vertices[0])
+            .collect();
+        assert_eq!(tips, [pt(5.0, 0.0), pt(75.0, 0.0)]);
+        assert!(s.refusal(&format!("LEADER FOR {a} text=MAIN repeat=-1")).contains("repeat="));
+    }
+
+    #[test]
     fn for_preview_says_what_each_would_say_makes_nothing_and_make_agrees() {
         let mut s = Session::default();
         let a = point(&mut s, pt(0.0, 0.0), "0", real("invert", 10.25));
@@ -891,6 +918,57 @@ mod leader_scope {
         let layer = s.run("LEADER FOR LAYERS preview template=\"IL {prop.invert:.2f}\"");
         assert!(layer.contains("created leaders=1"), "{layer}");
         assert_eq!(says(&s, s.last()), "IL 8.00");
+    }
+
+    #[test]
+    fn slide_moves_a_tip_along_its_line_out_of_a_crowd_where_its_note_says_the_same() {
+        let mut s = Session::default();
+        s.run("PLINE 0,0 100,0");
+        let main = s.last();
+        // Lines every half metre across the middle of the main, x 30 to 70: a note anywhere
+        // the ring reaches from the main's midpoint lies across them.
+        for k in 0..=80 {
+            let x = 30.0 + 0.5 * f64::from(k);
+            s.run(&format!("PLINE {x},-40 {x},40"));
+        }
+        s.run(&format!("LEADER FOR {main} text=MAIN length=1"));
+        let leader = s.last();
+        assert_eq!(s.leader(leader).vertices[0], pt(50.0, 0.0), "the premise: halfway");
+        let kept = s.run(&format!("LEADER SPREAD {leader}"));
+        assert!(kept.contains("online=1"), "{kept}");
+        assert_eq!(s.leader(leader).vertices[0], pt(50.0, 0.0), "without slide= the tip stays");
+
+        let slid = s.run(&format!("LEADER SPREAD {leader} slide=on"));
+        assert!(slid.contains("moved=1"), "{slid}");
+        assert!(slid.contains("online=0"), "{slid}");
+        let tip = s.leader(leader).vertices[0];
+        assert!(tip.y.abs() < 1e-9 && (25.0..=75.0).contains(&tip.x) && tip.x != 50.0, "{tip:?}");
+        assert_eq!(s.leader(leader).text, "MAIN");
+        assert!(s.leader(leader).tip_ref.associated(), "the tip still follows the main");
+        assert!(s.refusal(&format!("LEADER SPREAD {leader} slide=maybe")).contains("slide"));
+    }
+
+    #[test]
+    fn spread_uncrosses_two_leaders_whose_lines_cross_and_keeps_their_tips() {
+        let mut s = Session::default();
+        // Each leader's note is over the other's tip: their lines cross at (50, 50).
+        s.run("LEADER 0,0 100,100 text=A");
+        let a = s.last();
+        s.run("LEADER 100,0 0,100 text=B");
+        let b = s.last();
+        let cross = |s: &Session| {
+            let (p, q) = (s.leader(a).vertices.clone(), s.leader(b).vertices.clone());
+            let side = |o: Point2, x: Point2, y: Point2| (x - o).cross(y - o);
+            let (d1, d2) = (side(p[0], p[1], q[0]), side(p[0], p[1], q[1]));
+            let (d3, d4) = (side(q[0], q[1], p[0]), side(q[0], q[1], p[1]));
+            d1 * d2 < 0.0 && d3 * d4 < 0.0
+        };
+        assert!(cross(&s), "the premise: the lines cross");
+        let reply = s.run("LEADER SPREAD DRAWING");
+        assert!(reply.contains("crossing=0"), "{reply}");
+        assert!(!cross(&s), "{reply}");
+        assert_eq!(s.leader(a).vertices[0], pt(0.0, 0.0), "the tips stay");
+        assert_eq!(s.leader(b).vertices[0], pt(100.0, 0.0));
     }
 
     #[test]

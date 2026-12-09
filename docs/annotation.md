@@ -595,7 +595,24 @@ callout frame - `box` or `circle` - and optionally the entity its tip
 follows. Sizes are paper millimetres. The landing runs away from the last
 segment, level on the sheet, and the note sits half a text height beyond it,
 left-justified to the right and right-justified to the left
-(`leader_draw::the_landing_runs_away_from_the_line_and_the_note_sits_beyond_it`); a circle callout is
+(`leader_draw::the_landing_runs_away_from_the_line_and_the_note_sits_beyond_it`), each of
+an open note's lines flush to the landing as AutoCAD's MLEADER sets them. A
+**box** callout's lines are flush left whichever side the note stands, the
+block in the same place (2026-12-09, as a utility plan's boxed notes are
+set: a framed note reads as a paragraph;
+`leader_draw::a_boxed_note_left_of_its_tip_sets_its_lines_flush_left_in_the_same_place`);
+an open note keeps MLEADER's setting, which the leader tool's own case
+holds. **On a sheet's plan a note is kept whole**: a leader whose tip is in
+a north-up plan and whose note runs past the plan's edge is drawn with its
+note moved in, a paper millimetre clear, its tip where it was
+(`plan_painter`'s `note_kept_inside`, `PlanPaintOptions::notes_inside`). The
+drawing's leader is not changed - each sheet draws its own - so the same
+note can stand differently on two sheets that both show its tip. Rejected:
+placing the notes once per sheet as entities, which would duplicate every
+note on the overlap between tiles. A turned plan is not adjusted (its
+visible box is the turned rectangle's bounds, not its edges), and a note
+wider than the plan is left as it is; a moved note is not kept off the
+others again. A circle callout is
 the smallest circle clearing its note. `BALLOON` is a circled leader whose
 number counts on from the highest balloon in the drawing (or `n=`;
 `katana_cad::annotation::leader_edit::next_balloon_number`, which the Balloon tool numbers by too). The
@@ -976,10 +993,16 @@ counted with why, as the stubs into a pit are left to the pit's note. A
 point has no length and is never short. A reference set of utility plans
 labels a main about once on each sheet it crosses, which one leader halfway
 along cannot do; rejected: a leader per segment, which labels every bend.
-The window's Attribute Template tab has the two as **A leader every** and
-**Skip lines shorter than** (`leaderTemplateEvery`,
-`leaderTemplateMinLength`; 0 leaves each out)
-(`leader_scope::every_puts_leaders_evenly_along_a_long_line_and_minlength_skips_a_stub`).
+`repeat=<m>` makes no leader whose note says what one already made says,
+its tip within that of the other's - skipped and counted with why, PREVIEW
+saying the same - since a service a survey split into runs, at each change
+of quality level, was noted once a run with the same words side by side
+(2026-12-09); notes that differ are each made, however near. The window's
+Attribute Template tab has the three as **A leader every**, **Skip lines
+shorter than** and **Skip a note repeated within** (`leaderTemplateEvery`,
+`leaderTemplateMinLength`, `leaderTemplateRepeat`; 0 leaves each out)
+(`leader_scope::every_puts_leaders_evenly_along_a_long_line_and_minlength_skips_a_stub`,
+`leader_scope::repeat_skips_a_note_saying_what_one_made_near_it_says_and_preview_agrees`).
 
 ### Attribute leaders: a template built from the data, then applied
 
@@ -1039,9 +1062,9 @@ more than any number of lines through notes (a hidden word is worse than a
 line to follow past), and either more than a note across linework (which a
 reader reads through); among places alike it keeps the first, its own
 place first of all, so a note with nowhere better stays exactly where it
-was. The tip never moves, so what a note reads is what it read. One undo
+was. The tip never moves (unless `slide=on`, below, lets it slide where the note reads the same), so what a note reads is what it read. One undo
 step; nothing moved is no step. Reply: `spread leaders=5 moved=3
-overlapping=1 onnotes=0 online=2 gap=1 still=12`, led by the scope's record;
+overlapping=1 onnotes=0 online=2 gap=1 still=12 crossing=0`, led by the scope's record;
 `overlapping=` is never hidden, `onnotes=` says how many of those still lie
 on another's note or on words (the rest only have a leader line through one,
 which a reader follows past), and `still=` names them, by id, for a person
@@ -1060,6 +1083,51 @@ text) is the clearance. `spread=` on `LEADER FOR` spreads the leaders it
 makes, in its one step, against each other, the drawing's leaders and its
 words and linework, and its reply adds `moved=`, `overlapping=`, `onnotes=`
 and `online=`; `spread=0` is apart with no gap, not off.
+
+**Leader lines that cross** (2026-12-09, the owner's "i dont like when
+leaders arrows and lines overlap"): a place is clear only when its line
+crosses no other leader's line and passes no other's arrowhead (the tip and
+an arrow's length round it, `passes_tip`), and a note keeps off the arrows
+too (a placed leader's extent takes in its tip's room). In the tiers a
+crossing weighs less than a line through a note and more than a note across
+linework. Rejected: weighing a crossing as much as a line through a note -
+tried on the field file, it left 4 notes with a line through a box where
+there had been none, and a third long line across the junction.
+Taken in order, a leader placed early cannot see the lines of
+those placed after it, so the greedy pass is followed by up to two more:
+every leader not clear of all the others, each tried again against all of
+them in their latest places (`Placing::best`, with itself left out). Then
+two straight leaders whose lines still cross, or one of which runs over the
+other's arrowhead, trade note places: from each tip to the other's note two
+lines that crossed are together shorter (the triangle inequality at the
+crossing), and a trade is kept only when the pair then meets less, tier by
+tier (`pair_weight`; at most
+`SWAP_ROUNDS` rounds, stopping at one that trades nothing), and then one
+more pass places again what a trade freed room for (`place_again`). In a cluster
+every place on the ring clear of one line crosses another, and only a trade
+uncrosses them. The counts are made from the final places. `crossing=`, last on the record so a
+reader matching the earlier keys still matches, counts the leaders whose
+line still crosses another's or runs past an arrow; 0 on two leaders laid
+across each other (`leader_scope::spread_uncrosses_two_leaders_whose_lines_cross_and_keeps_their_tips`).
+Rejected: a global assignment (every note's place chosen at once to
+minimise crossings), which is exponential in the notes and no clearer on a
+plan set's dozens than two local passes.
+
+**A tip slides along its line** with `slide=on` (`LEADER SPREAD`, and
+`LEADER FOR` with `spread=`; the Leaders manager's Arrange tab, **Tips may
+slide along their line**, `leaderSpreadSlide`). Where a note has nowhere
+clear on the ring round its tip, and its tip is along a line or an open
+polyline, the same search is made with the tip moved along it - a twentieth,
+a tenth, three twentieths and a quarter of the line either way, nearest
+first (`SLIDES`), never past an end - at each place where the note still
+says exactly what it said (a run's note reads the same anywhere along the
+run; a chainage or a level at the tip does not, and stays), and the leader
+takes the least met of all, its own place first among equals
+(`Placing::best_sliding`). Off by default: a tip a person put stays where
+it was put. Found on 2026-12-09: in the field file's junction, where some
+fifteen services meet within 15 m and each boxed note is 19 m by 6 m at
+1:500, every place round each tip was another's note or line
+(`leader_scope::slide_moves_a_tip_along_its_line_out_of_a_crowd_where_its_note_says_the_same`).
 
 What is in a note's way besides leaders, every drawn entity's
 (`is_drawn`, no view's hidden layers, as `LABEL LAYOUT` judges it), gathered
@@ -1238,7 +1306,7 @@ as a reply writes it (`katana_core::text::unescape_typed`, the sheet verbs' read
 | `LEADER FOR id... \| <scope>`, `BALLOON FOR` | `created leaders=4 ids=7,8,9,10 skipped=1` (led by `scope=... matched=N` over a scope) |
 | `LEADER FOR ... PREVIEW` | `preview leaders=2 skipped=1`, then `would target=7 type=Point says="IL 10.25"` or `skip target=9 type=Point why="..."` for each entity; nothing is made, no step |
 | `LEADER ATTRIBUTES id... \| <scope> [angle=deg]` | `attributes entities=3 read=3 offered=3 values=12`, then `value name=prop.invert entities=2 example=10.250` for each value a template can name |
-| `LEADER SPREAD id... \| <scope> [gap=mm] [viewrotation=deg]`, `LEADER FOR ... spread=on\|mm [viewrotation=deg]` | `spread leaders=5 moved=3 overlapping=1 onnotes=0 online=2 gap=1 still=12` (led by the scope's record; notes kept off notes, leader lines, the drawing's words and its linework; `onnotes=` how many of the overlapping still lie on a note or words, the rest only have a line through one; `online=` how many, clear of those, are left across linework with nowhere clear of it; `still=` only when a note could not be cleared of notes, words and lines); FOR's `created leaders=5 ... moved=3 overlapping=0 onnotes=0 online=0` |
+| `LEADER SPREAD id... \| <scope> [gap=mm] [viewrotation=deg]`, `LEADER FOR ... spread=on\|mm [viewrotation=deg]` | `spread leaders=5 moved=3 overlapping=1 onnotes=0 online=2 gap=1 still=12 crossing=0` (led by the scope's record; notes kept off notes, leader lines, the drawing's words and its linework; `onnotes=` how many of the overlapping still lie on a note or words, the rest only have a line through one; `online=` how many, clear of those, are left across linework with nowhere clear of it; `still=` only when a note could not be cleared of notes, words and lines; `crossing=` how many lines still cross another's or pass an arrow); FOR's `created leaders=5 ... moved=3 overlapping=0 onnotes=0 online=0 crossing=0` |
 | `LEADER ALIGN id... \| <scope> [x= spacing=mm]`, `BALLOON RENUMBER [<scope>] [start= order=id\|x\|y]` | `aligned leaders=3 x=22 spacing=4`, `balloons=3 renumbered=3` |
 
 `TS`, `LS`, `MT` and `LE` are aliases. `LABEL` of many entities, `AUTOLABEL
@@ -1741,7 +1809,13 @@ it skipped dimensions, and so does the archive exporter.
   displaced. A leader line is not kept off words or linework, only its note.
   A note can be moved off linework only within the ring's reach (12 times
   its own distance); in a drawing dense with lines it stays and is counted
-  `online=`.
+  `online=`. Lines can still cross where tips crowd: on the field file's
+  services (34 boxed notes at 1:500) the passes, the trades and the slides
+  took `crossing=` from 14 to 8, all in the junction where some fifteen
+  services meet, and the drainage's from 3 to 0 (2026-12-09). They are
+  counted, not named in `still=`; ordering each side's notes in a column
+  by their tips' order along the corridor, as a draftsman stacks them, would
+  clear the rest and is not done.
 * **Feet.** A model unit is taken to be a metre (`katana_entity::annotation::annotation_model_size`); a
   drawing in feet would need the conversion to read the project's linear
   unit.

@@ -1383,4 +1383,51 @@ mod utility_geometry {
         ));
         assert_eq!(session.steps(), steps);
     }
+
+    #[test]
+    fn the_services_drawn_keep_the_surveys_own_linestyle_and_point_symbol() {
+        // A coded survey styles its strings and shots (an electricity line's
+        // dashed --E-- style, a pit's symbol); drawn ByLayer they were lost.
+        let mut session = Session::default();
+        session.ok("LAYER NEW field");
+        let run = add(
+            &mut session,
+            Entity {
+                layer: String::from("field"),
+                style: String::from("ELEC Line - Underground"),
+                geometry: Geometry::Polyline(Polyline2::new(vec![p(0.0, 0.0), p(10.0, 0.0)], false)),
+                ..Entity::default()
+            },
+        );
+        let pit = add(
+            &mut session,
+            Entity {
+                layer: String::from("field"),
+                style: String::from("DRAIN Drainage Pit"),
+                geometry: Geometry::Point(PointGeometry { position: p(0.0, 0.0) }),
+                properties: props(vec![("point", text("7"))]),
+                ..Entity::default()
+            },
+        );
+        assert!(pit > run);
+        session.ok("UTILITY DRAW LAYERS field TYPE electricity METHOD records");
+        let mut styles: Vec<String> = Vec::new();
+        session.document.model().entities.for_each(|entity| {
+            if entity.layer.starts_with("utilities") {
+                let kind = match entity.geometry {
+                    Geometry::Polyline(_) => "run",
+                    Geometry::Point(_) => "point",
+                    _ => return,
+                };
+                styles.push(format!("{kind}:{}", entity.style));
+            }
+        });
+        styles.sort();
+        // The run in its line's style; the shot point in its symbol; the
+        // vertex no shot stands on in its layer's.
+        assert_eq!(
+            styles,
+            ["point:", "point:DRAIN Drainage Pit", "run:ELEC Line - Underground"]
+        );
+    }
 }

@@ -791,6 +791,18 @@ centreline, ticks and name - as a road plan wants; a plan set whose corridor
 only laid the tiles out (UTILITY PLANSET's) turns them off, so no reader
 takes the corridor for a feature. Written in the set's JSON only when off.
 
+**Survey shot marks on a plan** (`Viewport::point_marks`, `VIEW SET id
+pointmarks=on|off`, `GENERATE ... pointmarks=off`; the sheet editor's
+"Survey shot marks" tick). A point with no symbol of its own is drawn as a
+small cross, the mark of a survey shot; off, such a point draws nothing,
+while a point whose style has a symbol - a pit, a valve - still draws it.
+2026-12-09, the owner's "i dont like the crosses for point survey shots
+showing on the plan": UTILITY PLANSET's sheets turn them off, the
+services' vertices and the survey's shots being points. Written in the JSON
+(`point_marks`) only when off; the reply and `VIEW LIST` say
+`pointmarks=off` only when off
+(`sheet_series::view_set_pointmarks_hides_a_plans_survey_shot_crosses_and_says_so_until_turned_back_on`).
+
 **The notes come from the customisation.** `CustomisationState::sheet_notes`
 lists the notes a customisation offers: a name, a title, the text and an
 emphasis (`CustomisationSheetNote`). The NSW customisation names its
@@ -1289,6 +1301,7 @@ View sets one up (`default_viewport`):
 | `north=on\|off`, `scalebar=on\|off` | plan, key plan | |
 | `northstyle=plain\|mga\|frame` | plan, key plan | how the north arrow is drawn; `frame` follows the sheet's frame. The reply adds a `north` record: the style drawn, `from=view` or `from=frame`, and for `mga` the `label=` and `datum=` the project's coordinate system gives ("The north arrow") |
 | `alignments=on\|off` | plan, key plan | whether the drawing's alignments are drawn over it ("Series and their overviews") |
+| `pointmarks=on\|off` | plan, key plan | whether a point with no symbol (a survey shot) draws its cross ("Survey shot marks on a plan") |
 | `grid=none\|ticks\|crosses\|lines`, `gridinterval=m\|auto` | plan, key plan | the coordinate grid ("The coordinate grid") |
 | `legend=this_sheet\|whole_set\|whole_drawing` (or `scope=`) | legend | what the legend lists ("The smart legend") |
 | `series=name` | key plan | only that series' sheets, "Sheet N", a round scale ("Series and their overviews"); `""` every sheet |

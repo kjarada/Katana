@@ -275,7 +275,7 @@ mod sheet_series {
         assert_eq!(
             s.refused("GENERATE along keyplan=on").message,
             "GENERATE ALONG takes no option keyplan=; it takes paper orientation frame alignment \
-             scale overlap from to series hidden alignments replace"
+             scale overlap from to series hidden alignments pointmarks replace"
         );
         assert_eq!(
             s.refused("GENERATE along from=400 to=300").message,
@@ -371,6 +371,27 @@ mod sheet_series {
         assert_eq!(
             s.refused("VIEW SET vp2 series=drainage").message,
             "series= is for key_plan views, not notes"
+        );
+    }
+
+    #[test]
+    fn view_set_pointmarks_hides_a_plans_survey_shot_crosses_and_says_so_until_turned_back_on() {
+        let mut s = Session::default();
+        s.ok("SHEET NEW PLAN");
+        s.ok("VIEW ADD 1 plan");
+        s.ok("VIEW ADD 1 notes");
+        assert!(s.set().sheets[0].viewports[0].point_marks, "a plan draws them by default");
+        let steps = s.steps();
+        assert!(contains(&s.ok("VIEW SET vp1 pointmarks=off"), "pointmarks=off"));
+        assert_eq!(s.steps(), steps + 1);
+        assert!(!s.set().sheets[0].viewports[0].point_marks);
+        assert!(contains(&s.ok("VIEW LIST"), "pointmarks=off"));
+        // On again, the reply says nothing of them: on is the default.
+        assert!(!contains(&s.ok("VIEW SET vp1 pointmarks=on"), "pointmarks"));
+        assert!(s.set().sheets[0].viewports[0].point_marks);
+        assert_eq!(
+            s.refused("VIEW SET vp2 pointmarks=off").message,
+            "pointmarks= is for plan and key_plan views, not notes"
         );
     }
 

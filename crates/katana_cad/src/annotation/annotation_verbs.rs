@@ -75,7 +75,7 @@ use crate::annotation::leader_presets::{
     leader_presets, leaders_json_of, leaders_report, match_leaders, preset_info, recognise_preset,
     resolve_leader_preset,
 };
-use crate::annotation::leader_spread::{DEFAULT_GAP_MM, spread_leaders};
+use crate::annotation::leader_spread::{DEFAULT_GAP_MM, spread_leaders_sliding};
 use crate::annotation::text_layout::fit_model_height;
 use crate::command_interpreter::{CommandInterpreter, finish, parse_signed};
 use crate::dimension_draw::{dimension_text, resolve_dimension_style};
@@ -2156,12 +2156,12 @@ impl CommandInterpreter {
             // The notes of the leaders named or a scope takes moved apart from
             // each other, from every other leader and from the drawing's words
             // and linework (leader_spread.rs), the tips staying, as one step.
-            let subject = subject_of(args, 1, args.len(), &["gap", "viewrotation"])?;
+            let subject = subject_of(args, 1, args.len(), &["gap", "viewrotation", "slide"])?;
             let parsed = &subject.args;
             if parsed.positional.is_empty() && subject.scope.is_none() {
                 return Err(usage_of(
-                    "LEADER SPREAD id [id...] | <scope> [gap=mm] [viewrotation=deg]   (notes kept \
-                     apart; tips stay)",
+                    "LEADER SPREAD id [id...] | <scope> [gap=mm] [viewrotation=deg] [slide=on|off]   \
+                     (notes kept apart; tips stay, or slide along their line with slide=on)",
                 ));
             }
             let picked = choose(
@@ -2186,10 +2186,15 @@ impl CommandInterpreter {
             if picked.ids.is_empty() {
                 return Ok(with_scope(
                     &picked,
-                    "spread leaders=0 moved=0 overlapping=0 onnotes=0 online=0",
+                    "spread leaders=0 moved=0 overlapping=0 onnotes=0 online=0 crossing=0",
                 ));
             }
-            let spread = spread_leaders(
+            // A tip along a line may slide along it to a place where its note says the same.
+            let slide = match parsed.find("slide") {
+                Some(value) => switch_of(value, "slide")?,
+                None => false,
+            };
+            let spread = spread_leaders_sliding(
                 document.model(),
                 picked.ids.clone(),
                 document.annotation_scale(),
@@ -2197,6 +2202,7 @@ impl CommandInterpreter {
                 &context,
                 gap,
                 view_rotation,
+                slide,
             )?;
             let count = spread.count;
             let still = still_of(&spread.still);
@@ -2204,13 +2210,15 @@ impl CommandInterpreter {
             return Ok(with_scope(
                 &picked,
                 &format!(
-                    "spread leaders={} moved={} overlapping={} onnotes={} online={} gap={}{still}",
+                    "spread leaders={} moved={} overlapping={} onnotes={} online={} gap={}{still} \
+                     crossing={}",
                     count.count,
                     count.moved,
                     count.overlapping,
                     count.on_notes,
                     count.on_linework,
-                    real(gap)
+                    real(gap),
+                    count.crossing
                 ),
             ));
         }
@@ -2355,6 +2363,8 @@ impl CommandInterpreter {
                     "viewrotation",
                     "every",
                     "minlength",
+                    "repeat",
+                    "slide",
                 ],
             )?;
             let parsed = &subject.args;
@@ -2401,6 +2411,9 @@ impl CommandInterpreter {
             if let Some(value) = parsed.find("viewrotation") {
                 options.view_rotation = number_of(value, "viewrotation")? * DEG_TO_RAD;
             }
+            if let Some(value) = parsed.find("slide") {
+                options.slide = switch_of(value, "slide")?;
+            }
             // Model metres along a line: a leader each every= (several along a
             // long main), none for one shorter than minlength=.
             for (key, slot) in [("every", &mut options.every), ("minlength", &mut options.min_length)] {
@@ -2415,6 +2428,19 @@ impl CommandInterpreter {
                     }
                     *slot = Some(metres);
                 }
+            }
+            // Model metres between two tips whose notes say the same: the
+            // second is not made.
+            if let Some(value) = parsed.find("repeat") {
+                let metres = number_of(value, "repeat")?;
+                if !(metres >= 0.0 && metres.is_finite()) {
+                    return Err(make_error(
+                        ErrorCode::InvalidArgument,
+                        "repeat= is a distance between tips, nothing or more, in metres",
+                        value,
+                    ));
+                }
+                options.repeat = Some(metres);
             }
             let noun = if balloon { "balloons=" } else { "leaders=" };
             if picked.ids.is_empty() {
@@ -2487,12 +2513,13 @@ impl CommandInterpreter {
                         .filter_map(|&index| ids.get(index).copied())
                         .collect();
                     format!(
-                        " moved={} overlapping={} onnotes={} online={}{}",
+                        " moved={} overlapping={} onnotes={} online={}{} crossing={}",
                         count.moved,
                         count.overlapping,
                         count.on_notes,
                         count.on_linework,
-                        still_of(&still)
+                        still_of(&still),
+                        count.crossing
                     )
                 })
                 .unwrap_or_default();
@@ -3040,6 +3067,8 @@ Leader    LEADER p p [p...] [text= | template= | labelstyle=] [arrow=closed|open
           a leader to each entity, one undo step (a point, mid-line, mid-arc, inside a lot);
           every=m puts one each m metres along a line, arc or open polyline (spaced evenly,
           as a plan set labels a main on each sheet); minlength=m skips those shorter;
+          repeat=m skips a note saying what one made within m metres says; slide=on lets
+          spread= slide a tip along its line where its note says the same;
           PREVIEW says what each would say and makes nothing; spread=on|mm keeps their notes
           apart from each other, from the drawing's leaders and from its words and linework
           LEADER ATTRIBUTES id...|<scope>   every value a template can name across them, with
@@ -3049,7 +3078,8 @@ Leader    LEADER p p [p...] [text= | template= | labelstyle=] [arrow=closed|open
           place around it, the tip staying; one undo step; still= names the notes it could not
           clear of words and leader lines, online= counts those left only across linework.
           viewrotation=deg (here and on FOR) measures the notes as a plan view turned so draws
-          them, level on its sheet
+          them, level on its sheet; slide=on (here and on FOR) lets a tip slide along the line
+          it is on, to a place where its note says the same, when the note has nowhere clear
           LEADER ALIGN id id...|<scope> [x=] [spacing=mm]   the notes in a column
           BALLOON p p [p...] [n=number | template= | labelstyle=] [style= paper=]   a numbered
           circle callout; BALLOON FOR id...|<scope> numbers one to each entity;

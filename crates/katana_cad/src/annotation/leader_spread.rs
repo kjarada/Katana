@@ -2,7 +2,8 @@
 //! SPREAD and LEADER FOR's spread=on move the note end of each leader whose
 //! note would sit on another note, on another leader's line, on the
 //! drawing's words or across its linework to the first clear place around
-//! it, its tip staying where it is.
+//! it, its tip staying where it is - or, with slide=on, slid along the line
+//! it is on to a place where its note says the same (Placing::best_sliding).
 //!
 //! The leaders are taken in order. One whose note is clear of the notes and
 //! leader lines placed before it - and of the leaders not being spread, which
@@ -39,7 +40,9 @@ use katana_core::error::make_error;
 use katana_core::text::format_exact_real;
 use katana_core::{Error, ErrorCode, Result};
 use katana_entity::annotation::annotation_model_size;
-use katana_entity::{Entity, EntityId, Geometry, LeaderContext, LeaderGeometry, Model};
+use katana_entity::anchor::resolve_anchor;
+use katana_entity::leader_values::leader_note;
+use katana_entity::{AnchorPoint, Entity, EntityId, Geometry, LeaderContext, LeaderGeometry, Model};
 use katana_geometry::{Box2, Point2, Segment2, Vec2};
 
 use crate::annotation::drawing::TextMeasure;
@@ -48,7 +51,8 @@ use crate::annotation::label_layout::{
     convex_overlap, dimension_text_box, label_entities, label_keep_out, layout_labels,
     segment_meets_convex,
 };
-use crate::annotation::leader_draw::build_leader_level;
+use crate::annotation::leader_draw::{build_leader_level, code_properties};
+use crate::annotation::leader_edit::{anchor_at_station, linear_length};
 use crate::annotation::text_layout::layout_text_entity;
 use crate::dimension_draw::{build_dimension, resolve_dimension_style};
 use crate::layer_overrides::NO_LAYER_OVERRIDES;
@@ -82,6 +86,9 @@ struct Placed {
     notes: Vec<Vec<Point2>>,
     line: Vec<Point2>,
     extent: Box2,
+    /// How near another leader's line may come to this one's tip before it
+    /// runs over the arrowhead: the arrow's own length, model units.
+    tip_room: f64,
 }
 
 fn grown(polygon: &[Point2], gap: f64) -> Vec<Point2> {
@@ -189,6 +196,10 @@ pub struct SpreadRoom {
     /// LabelLayoutOptions::horizontal): a sheet's plan's rotation (the sheet
     /// painter turns the view by minus it), 0 for a view that is not turned.
     pub horizontal: f64,
+    /// slide=on: a leader whose tip is along a line, with nowhere clear for
+    /// its note near the tip, may have its tip slid along that line to a
+    /// place where its note says the same (`Placing::best_sliding`).
+    pub slide: bool,
 }
 
 /// The leader as drawn, as what it puts in the way.
@@ -209,25 +220,38 @@ fn placed_of(
         .map(|polygon| grown(polygon, gap))
         .collect();
     let line = drawing.strokes.first().cloned().unwrap_or_default();
-    let extent = extent_of(notes.iter().flatten().chain(line.iter()));
+    let tip_room = annotation_model_size(leader.arrow_size.max(1.0), scale);
+    let mut extent = extent_of(notes.iter().flatten().chain(line.iter()));
+    if let Some(&tip) = line.first() {
+        // The arrowhead's room about the tip is in the way too.
+        extent.expand(tip - Vec2::new(tip_room, tip_room));
+        extent.expand(tip + Vec2::new(tip_room, tip_room));
+    }
     Placed {
         notes,
         line,
         extent,
+        tip_room,
     }
 }
 
 /// What the leader `candidate` meets of `placed` and of the drawing: how
 /// many notes and words its note lies on, how many leaders it otherwise
-/// meets - its note on their line, or its line on their note - and whether
-/// its note crosses linework. Ordered so that a note on a note or on words,
-/// which hides them, weighs more than any number of lines through notes,
-/// which a reader follows past, and either more than linework under a note,
-/// which a reader reads through.
+/// meets - its note on their line, or its line on their note - how many
+/// lines it crosses, and whether its note crosses linework. Ordered so that a
+/// note on a note or on words, which hides them, weighs more than any number
+/// of lines through notes, which a reader follows past, those more than lines
+/// crossing, and all of them more than linework under a note, which a reader
+/// reads through.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Meeting {
     notes: usize,
     lines: usize,
+    /// Leader lines that cross this one's, or run over its arrowhead, or
+    /// whose arrowhead this one's line runs over: each read along a wrong
+    /// line at the crossing (the owner, 2026-12-09: "i dont like when leaders
+    /// arrows and lines overlap").
+    crossings: usize,
     linework: bool,
 }
 
@@ -238,7 +262,7 @@ impl Meeting {
     }
 
     fn clear(self) -> bool {
-        self.apart() && !self.linework
+        self.apart() && self.crossings == 0 && !self.linework
     }
 }
 
@@ -385,7 +409,11 @@ impl Obstacles {
     }
 }
 
-fn conflicts(candidate: &Placed, placed: &[Placed], obstacles: &Obstacles) -> Meeting {
+fn conflicts<'p>(
+    candidate: &Placed,
+    placed: impl IntoIterator<Item = &'p Placed>,
+    obstacles: &Obstacles,
+) -> Meeting {
     let mut meeting = Meeting {
         notes: obstacles.words_under(&candidate.notes),
         linework: obstacles.crosses_linework(&candidate.notes),
@@ -413,9 +441,49 @@ fn conflicts(candidate: &Placed, placed: &[Placed], obstacles: &Obstacles) -> Me
                 .any(|theirs| line_meets(&candidate.line, theirs))
         {
             meeting.lines += 1;
+        } else if lines_cross(&candidate.line, &other.line)
+            || passes_tip(&candidate.line, &other.line, other.tip_room)
+            || passes_tip(&other.line, &candidate.line, candidate.tip_room)
+        {
+            meeting.crossings += 1;
         }
     }
     meeting
+}
+
+/// Whether two leader lines cross, a piece of one across a piece of the other
+/// (ends touching count as apart, as segments_cross has them).
+fn lines_cross(a: &[Point2], b: &[Point2]) -> bool {
+    a.windows(2).any(|ours| {
+        b.windows(2)
+            .any(|theirs| segments_cross(ours[0], ours[1], theirs[0], theirs[1]))
+    })
+}
+
+/// Whether `line` runs within `room` of the tip of `other` - over its
+/// arrowhead - other than at its own tip: two leaders to one place share a
+/// tip, and that is not one across the other's arrow.
+fn passes_tip(line: &[Point2], other: &[Point2], room: f64) -> bool {
+    let Some(&tip) = other.first() else {
+        return false;
+    };
+    let own_tip = line.first().copied();
+    if own_tip.is_some_and(|own| (own - tip).length() <= room) {
+        return false;
+    }
+    line.windows(2)
+        .any(|piece| distance_to_segment(tip, piece[0], piece[1]) < room)
+}
+
+fn distance_to_segment(point: Point2, a: Point2, b: Point2) -> f64 {
+    let along = b - a;
+    let squared = along.dot(along);
+    let t = if squared > 0.0 {
+        ((point - a).dot(along) / squared).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (point - (a + along * t)).length()
 }
 
 /// What spreading did: how many leaders were looked at, how many had their
@@ -433,6 +501,10 @@ pub struct SpreadCount {
     pub overlapping: usize,
     pub on_notes: usize,
     pub on_linework: usize,
+    /// Clear of every note and word, but with a leader line still crossing
+    /// another's, or over another's arrowhead, having nowhere clear of that:
+    /// not overlapping, and counted apart (`crossing=`).
+    pub crossing: usize,
     pub still: Vec<usize>,
 }
 
@@ -462,19 +534,219 @@ pub fn spread_notes(
             },
         )
         .collect();
-    let mut count = SpreadCount {
-        count: leaders.len(),
-        ..SpreadCount::default()
+    let first = placed.len();
+    let started: Vec<Vec<Point2>> = leaders.iter().map(|leader| leader.vertices.clone()).collect();
+    let place = Placing {
+        model,
+        scale,
+        measure,
+        context,
+        room,
+        obstacles: &obstacles,
     };
-    for (index, leader) in leaders.iter_mut().enumerate() {
+    // In order, each against those placed before it.
+    for leader in leaders.iter_mut() {
         let here = placed_of(model, leader, scale, measure, context, room);
-        let vertices = leader.vertices.len();
-        if vertices < 2
+        if leader.vertices.len() < 2
             || here.notes.is_empty()
             || conflicts(&here, &placed, &obstacles).clear()
         {
             placed.push(here);
             continue;
+        }
+        match place.best_sliding(leader, &placed) {
+            Some((_, moved, shape)) => {
+                *leader = moved;
+                placed.push(shape);
+            }
+            None => placed.push(here),
+        }
+    }
+    // Then each that still meets another - a line crossed by one placed after
+    // it, which the first pass could not see - again, against all the others:
+    // two passes, so a leader moved here is seen by those after it.
+    for _ in 0..2 {
+        place_again(leaders, &mut placed, first, &place);
+    }
+    // Then two leaders whose lines still cross, or one of which runs over the
+    // other's arrowhead, trade note places. For two straight lines that
+    // cross, the two lines from each tip to the other's note are together
+    // shorter (the triangle inequality at the crossing); a trade is kept only
+    // when the pair then meets less, tier by tier, and SWAP_ROUNDS bounds
+    // the rest. A ring search cannot find this in a cluster, where
+    // every place clear of one line crosses another.
+    for _ in 0..SWAP_ROUNDS {
+        let mut traded = false;
+        for i in 0..leaders.len() {
+            for j in i + 1..leaders.len() {
+                let (a, b) = (first + i, first + j);
+                if leaders[i].vertices.len() != 2
+                    || leaders[j].vertices.len() != 2
+                    || placed[a].notes.is_empty()
+                    || placed[b].notes.is_empty()
+                    || !boxes_meet(&placed[a].extent, &placed[b].extent)
+                    || !(lines_cross(&placed[a].line, &placed[b].line)
+                        || passes_tip(&placed[a].line, &placed[b].line, placed[b].tip_room)
+                        || passes_tip(&placed[b].line, &placed[a].line, placed[a].tip_room))
+                {
+                    continue;
+                }
+                let before = pair_weight(&placed, a, b, &obstacles);
+                let mut ours = leaders[i].clone();
+                let mut theirs = leaders[j].clone();
+                std::mem::swap(&mut ours.vertices[1], &mut theirs.vertices[1]);
+                let old_a = std::mem::replace(
+                    &mut placed[a],
+                    placed_of(model, &ours, scale, measure, context, room),
+                );
+                let old_b = std::mem::replace(
+                    &mut placed[b],
+                    placed_of(model, &theirs, scale, measure, context, room),
+                );
+                if pair_weight(&placed, a, b, &obstacles) < before {
+                    leaders[i] = ours;
+                    leaders[j] = theirs;
+                    traded = true;
+                } else {
+                    placed[a] = old_a;
+                    placed[b] = old_b;
+                }
+            }
+        }
+        if !traded {
+            break;
+        }
+    }
+    // A trade frees places a leader could not take before it.
+    place_again(leaders, &mut placed, first, &place);
+    // What came of it, each leader measured against every other as they lie.
+    let mut count = SpreadCount {
+        count: leaders.len(),
+        ..SpreadCount::default()
+    };
+    for (index, leader) in leaders.iter().enumerate() {
+        if leader.vertices != started[index] {
+            count.moved += 1;
+        }
+        let at = first + index;
+        if leader.vertices.len() < 2 || placed[at].notes.is_empty() {
+            continue;
+        }
+        let others = all_but(&mut placed, at);
+        let met = conflicts(&others.1, &others.0, &obstacles);
+        others.restore(&mut placed, at);
+        if !met.apart() {
+            count.overlapping += 1;
+            if met.notes > 0 {
+                count.on_notes += 1;
+            }
+            count.still.push(index);
+        } else if met.crossings > 0 {
+            count.crossing += 1;
+        } else if met.linework {
+            count.on_linework += 1;
+        }
+    }
+    count
+}
+
+/// Every placed leader but the one at `at`, and that one: taken out to be
+/// measured against the rest, and put back by restore.
+struct Without(Vec<Placed>, Placed);
+
+/// One pass over `leaders` (placed from `first` on in `placed`): each that is
+/// not clear of all the others as they now lie - a line crossed by one placed
+/// after it, which a pass in order could not see - searched again against
+/// all of them, and moved when the search finds a place that meets less.
+fn place_again(
+    leaders: &mut [LeaderGeometry],
+    placed: &mut Vec<Placed>,
+    first: usize,
+    place: &Placing<'_>,
+) {
+    for (index, leader) in leaders.iter_mut().enumerate() {
+        let at = first + index;
+        if leader.vertices.len() < 2 || placed[at].notes.is_empty() {
+            continue;
+        }
+        let others = all_but(placed, at);
+        let now = conflicts(&others.1, &others.0, place.obstacles);
+        if now.clear() {
+            others.restore(placed, at);
+            continue;
+        }
+        let better = place
+            .best_sliding(leader, &others.0)
+            .filter(|(met, _, _)| *met < now);
+        let (rest, mut mine) = (others.0, others.1);
+        if let Some((_, moved, shape)) = better {
+            *leader = moved;
+            mine = shape;
+        }
+        *placed = rest;
+        placed.insert(at, mine);
+    }
+}
+
+/// How many rounds of trading note places between crossing leaders: each
+/// round looks at every pair once, and a trade can make a crossing with a
+/// third that the next round trades away. A bound, so a drawing of hundreds
+/// of notes cannot trade for long; the rounds stop as soon as one trades
+/// nothing.
+const SWAP_ROUNDS: usize = 4;
+
+/// What the leaders at `a` and `b` meet, each of every other placed leader
+/// (the other of the pair among them) and of the drawing, summed tier by
+/// tier, linework counted: the weight a trade of their places is judged by.
+fn pair_weight(placed: &[Placed], a: usize, b: usize, obstacles: &Obstacles) -> [usize; 4] {
+    let mut weight = [0; 4];
+    for at in [a, b] {
+        let others = placed
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| index != at)
+            .map(|(_, other)| other);
+        let met = conflicts(&placed[at], others, obstacles);
+        weight[0] += met.notes;
+        weight[1] += met.lines;
+        weight[2] += met.crossings;
+        weight[3] += usize::from(met.linework);
+    }
+    weight
+}
+
+impl Without {
+    fn restore(self, placed: &mut Vec<Placed>, at: usize) {
+        *placed = self.0;
+        placed.insert(at, self.1);
+    }
+}
+
+fn all_but(placed: &mut Vec<Placed>, at: usize) -> Without {
+    let mut rest = std::mem::take(placed);
+    let mine = rest.remove(at);
+    Without(rest, mine)
+}
+
+/// What a search for a note's place measures with.
+struct Placing<'a> {
+    model: &'a Model,
+    scale: f64,
+    measure: &'a TextMeasure,
+    context: &'a LeaderContext,
+    room: SpreadRoom,
+    obstacles: &'a Obstacles,
+}
+
+impl Placing<'_> {
+    /// The first place of the ring around the vertex before the note's that
+    /// is clear of `placed` and the drawing, else the one that meets the
+    /// least: what it meets, the place and the leader drawn there. None for a
+    /// leader with fewer than two vertices.
+    fn best(&self, leader: &LeaderGeometry, placed: &[Placed]) -> Option<(Meeting, Point2, Placed)> {
+        let vertices = leader.vertices.len();
+        if vertices < 2 {
+            return None;
         }
         let pivot = leader.vertices[vertices - 2];
         let hang = leader.vertices[vertices - 1];
@@ -489,10 +761,10 @@ pub fn spread_notes(
         let distance = if has_own_place {
             distance
         } else {
-            room.gap.max(1.0)
+            self.room.gap.max(1.0)
         };
         let mut best: Option<(Meeting, Point2, Placed)> = None;
-        'search: for (at_reach, reach) in REACHES.iter().enumerate() {
+        for (at_reach, reach) in REACHES.iter().enumerate() {
             for (at_turn, turn) in TURNS.iter().enumerate() {
                 // The first place is the note's own (REACHES and TURNS start
                 // at 1 and 0), taken as it is: worked out again from its
@@ -507,39 +779,115 @@ pub fn spread_notes(
                 };
                 let mut tried = leader.clone();
                 tried.vertices[vertices - 1] = moved;
-                let shape = placed_of(model, &tried, scale, measure, context, room);
-                let met = conflicts(&shape, &placed, &obstacles);
+                let shape = placed_of(
+                    self.model,
+                    &tried,
+                    self.scale,
+                    self.measure,
+                    self.context,
+                    self.room,
+                );
+                let met = conflicts(&shape, placed, self.obstacles);
                 if best.as_ref().is_none_or(|(least, _, _)| met < *least) {
                     best = Some((met, moved, shape));
                 }
                 if met.clear() {
-                    break 'search;
+                    return best;
                 }
             }
         }
-        match best {
-            Some((met, moved, shape)) => {
-                if moved != hang {
-                    leader.vertices[vertices - 1] = moved;
-                    count.moved += 1;
-                }
-                if !met.apart() {
-                    count.overlapping += 1;
-                    if met.notes > 0 {
-                        count.on_notes += 1;
-                    }
-                    count.still.push(index);
-                } else if met.linework {
-                    count.on_linework += 1;
-                }
-                placed.push(shape);
-            }
-            None => placed.push(here),
-        }
+        best
     }
-    count
+
+    /// best, and with room.slide, when that is not clear and the tip is along
+    /// a line or an open polyline, the same search with the tip slid along
+    /// it (SLIDES), where its note says what it said: the least met of all,
+    /// the place it has first among equals. The whole leader moved, what it
+    /// meets and how it is drawn. A junction where some fifteen services meet
+    /// has every place near each tip taken by another's note; a run's note
+    /// reads the same a little way along it, out of the crowd (2026-12-09).
+    fn best_sliding(
+        &self,
+        leader: &LeaderGeometry,
+        placed: &[Placed],
+    ) -> Option<(Meeting, LeaderGeometry, Placed)> {
+        let (met, end, shape) = self.best(leader, placed)?;
+        let mut best = (met, leader.clone(), shape);
+        let last = leader.vertices.len() - 1;
+        best.1.vertices[last] = end;
+        if !self.room.slide
+            || met.clear()
+            || leader.vertices.len() != 2
+            || leader.tip_ref.point != AnchorPoint::Along
+        {
+            return Some(best);
+        }
+        let Some(target) = self.model.entities.find(leader.tip_ref.entity) else {
+            return Some(best);
+        };
+        let (Some(length), Some(here)) = (linear_length(target), station_along(target, leader))
+        else {
+            return Some(best);
+        };
+        let says = leader_note(self.model, leader, code_properties(), self.context);
+        let to_note = leader.vertices[1] - leader.vertices[0];
+        for slide in SLIDES {
+            let station = here + slide * length;
+            if !(station > 0.0 && station < length) {
+                continue;
+            }
+            let Some(reference) = anchor_at_station(target, station) else {
+                continue;
+            };
+            let Some(tip) = resolve_anchor(target, &reference) else {
+                continue;
+            };
+            let mut slid = leader.clone();
+            slid.tip_ref.index = reference.index;
+            slid.tip_ref.parameter = reference.parameter;
+            slid.vertices = vec![tip, tip + to_note];
+            if leader_note(self.model, &slid, code_properties(), self.context) != says {
+                continue;
+            }
+            let Some((met, end, shape)) = self.best(&slid, placed) else {
+                continue;
+            };
+            if met < best.0 {
+                slid.vertices[1] = end;
+                best = (met, slid, shape);
+                if met.clear() {
+                    break;
+                }
+            }
+        }
+        Some(best)
+    }
 }
 
+/// How far a tip may slide along its line, as fractions of the line's length
+/// from where it is, nearest first and either way: no further than a
+/// quarter, so the notes LEADER FOR every= spaces along a main stay in their
+/// own stretch of it.
+const SLIDES: [f64; 8] = [0.05, -0.05, 0.1, -0.1, 0.15, -0.15, 0.25, -0.25];
+
+/// How far along `target` (a line or a polyline) the leader's tip is, by its
+/// anchor's segment and parameter: None for any other kind.
+fn station_along(target: &Entity, leader: &LeaderGeometry) -> Option<f64> {
+    let reference = &leader.tip_ref;
+    match &target.geometry {
+        Geometry::Line(line) => Some(reference.parameter * line.start.distance_to(line.end)),
+        Geometry::Polyline(polyline) if !polyline.closed => {
+            let index = reference.index as usize;
+            let v = &polyline.vertices;
+            if index + 1 >= v.len() {
+                return None;
+            }
+            let before: f64 = v[..=index].windows(2).map(|pair| pair[0].distance_to(pair[1])).sum();
+            Some(before + reference.parameter * v[index].distance_to(v[index + 1]))
+        }
+        _ => None,
+    }
+}
 /// LEADER SPREAD's edit: the leaders `ids` spread (spread_notes) apart from
 /// each other, from every other leader of the drawing and from its words and
 /// linework, as ONE command ("SPREAD_LEADERS"), None when no note moves.
@@ -565,7 +913,7 @@ impl fmt::Debug for LeaderSpread {
 }
 
 /// `gap_mm` is paper millimetres, at 1 : `scale`; `horizontal` as
-/// SpreadRoom::horizontal.
+/// SpreadRoom::horizontal. Every tip stays where it is.
 pub fn spread_leaders(
     model: &Model,
     ids: Vec<EntityId>,
@@ -574,6 +922,26 @@ pub fn spread_leaders(
     context: &LeaderContext,
     gap_mm: f64,
     horizontal: f64,
+) -> Result<LeaderSpread> {
+    spread_leaders_sliding(model, ids, scale, measure, context, gap_mm, horizontal, false)
+}
+
+/// spread_leaders, and with `slide` a tip along a line may slide along it
+/// (SpreadRoom::slide; LEADER SPREAD slide=on).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "spread_leaders' arguments and the one switch; a struct for one caller would be \
+              a second SpreadRoom"
+)]
+pub fn spread_leaders_sliding(
+    model: &Model,
+    ids: Vec<EntityId>,
+    scale: f64,
+    measure: &TextMeasure,
+    context: &LeaderContext,
+    gap_mm: f64,
+    horizontal: f64,
+    slide: bool,
 ) -> Result<LeaderSpread> {
     let mut ids = ids;
     ids.sort_unstable();
@@ -636,6 +1004,7 @@ pub fn spread_leaders(
     let room = SpreadRoom {
         gap: annotation_model_size(gap_mm, scale),
         horizontal,
+        slide,
     };
     let count = spread_notes(model, &mut leaders, &fixed, scale, measure, context, room);
     // `entities`, and so `leaders`, are in the order of `ids`.

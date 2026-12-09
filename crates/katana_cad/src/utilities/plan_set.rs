@@ -57,8 +57,8 @@ pub struct PlanSetRequest {
     /// drainage ("drainage"; empty: no drainage series).
     pub services: String,
     pub drainage: String,
-    /// The corridor the tiles follow; empty: one straight line through the
-    /// services' principal axis (corridor_through).
+    /// The corridor the tiles follow; empty: one through the services that
+    /// bends as they do (corridor_along).
     pub alignment: String,
     /// The plans' scale, 1 : scale.
     pub scale: f64,
@@ -313,6 +313,99 @@ pub fn corridor_through(points: &[Point2], margin: f64) -> Option<(Point2, Point
     ))
 }
 
+/// The corridor through `points` that bends as the job does: the points
+/// taken in order along their principal axis (corridor_through's), in
+/// stretches `step` long, each stretch's middle - its mean along the axis,
+/// its median across it, so a stray service on one side does not pull it -
+/// a point of the corridor, the first and last carried `margin` past the
+/// last point; then the bends no more than a fifth of `step` off the line
+/// through their neighbours dropped (Douglas-Peucker), so a straight job is
+/// two points, corridor_through's ends, and a job that turns at a junction
+/// gets a bend there. None for fewer than two distinct points.
+///
+/// Rejected: tracing the services' own lines, which turn at every pit and
+/// lateral and would lay a tile at each; and a fitted curve, which GENERATE
+/// along does not need, its tiles being north-up.
+pub fn corridor_along(points: &[Point2], margin: f64, step: f64) -> Option<Vec<Point2>> {
+    let (from, to) = corridor_through(points, margin)?;
+    let length = from.distance_to(to);
+    let usable = step.is_finite() && step > 0.0 && length > 0.0;
+    if !usable {
+        return Some(vec![from, to]);
+    }
+    let (ux, uy) = ((to.x - from.x) / length, (to.y - from.y) / length);
+    // Along from `from`, and across (to the left of the axis).
+    let local: Vec<(f64, f64)> = points
+        .iter()
+        .map(|p| {
+            let (dx, dy) = (p.x - from.x, p.y - from.y);
+            (dx * ux + dy * uy, dy * ux - dx * uy)
+        })
+        .collect();
+    let stretches = ((length / step).ceil() as usize).max(1);
+    let mut middles: Vec<(f64, f64)> = Vec::new();
+    for stretch in 0..stretches {
+        let (low, high) = (stretch as f64 * step, (stretch + 1) as f64 * step);
+        let last = stretch + 1 == stretches;
+        let mut along = 0.0;
+        let mut across: Vec<f64> = Vec::new();
+        for &(a, c) in &local {
+            if a >= low && (a < high || last) {
+                along += a;
+                across.push(c);
+            }
+        }
+        if across.is_empty() {
+            continue;
+        }
+        across.sort_by(f64::total_cmp);
+        let median = across[across.len() / 2];
+        middles.push((along / across.len() as f64, median));
+    }
+    let (Some(&(_, first)), Some(&(_, end))) = (middles.first(), middles.last()) else {
+        return Some(vec![from, to]);
+    };
+    let mut path: Vec<(f64, f64)> = vec![(0.0, first)];
+    path.extend(middles.iter().copied());
+    path.push((length, end));
+    let kept = simplified(&path, 0.2 * step);
+    Some(
+        kept.iter()
+            .map(|&(a, c)| Point2::new(from.x + a * ux - c * uy, from.y + a * uy + c * ux))
+            .collect(),
+    )
+}
+
+// Douglas-Peucker: the points of `path` no more than `tolerance` off the line
+// through the ones kept either side of them dropped, the ends kept.
+fn simplified(path: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
+    if path.len() < 3 {
+        return path.to_vec();
+    }
+    let (a, b) = (path[0], path[path.len() - 1]);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let span = (dx * dx + dy * dy).sqrt();
+    let mut worst = (0usize, 0.0f64);
+    for (i, p) in path.iter().enumerate().take(path.len() - 1).skip(1) {
+        let off = if span > 0.0 {
+            ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / span
+        } else {
+            ((p.0 - a.0).powi(2) + (p.1 - a.1).powi(2)).sqrt()
+        };
+        if off > worst.1 {
+            worst = (i, off);
+        }
+    }
+    if worst.1 <= tolerance {
+        return vec![a, b];
+    }
+    let mut left = simplified(&path[..=worst.0], tolerance);
+    let right = simplified(&path[worst.0..], tolerance);
+    left.pop();
+    left.extend(right);
+    left
+}
+
 /// The lines UTILITY PLANSET runs for `request` on `document`, in order.
 /// `with_window`: the front end runs the window's verbs (ONLINE); without it
 /// the imagery is left out and said so. Refused for a drawing with no
@@ -418,12 +511,13 @@ pub fn plan_set_lines(
         }
         lines.push(format!("LAYER SET {}", command_word(&notes)?));
         lines.push(format!(
-            "LEADER FOR LAYERS {} {} callout=box every={} minlength={} spread=on WHERE \
-             TYPE=polyline",
+            "LEADER FOR LAYERS {} {} callout=box every={} minlength={} repeat={} spread=on \
+             slide=on WHERE TYPE=polyline",
             command_word(layer)?,
             option("labelstyle", style)?,
             metres(*every),
-            metres(request.min_length)
+            metres(request.min_length),
+            metres(0.5 * *every)
         ));
     }
     // Each pipe's size written along it, as the reference's drainage plans
@@ -482,19 +576,17 @@ pub fn plan_set_lines(
     let tile_height = 0.25 * request.scale; // 250 mm of the A3 tiling area, in metres
     let alignment = if request.alignment.is_empty() {
         if model.alignments.find(PLANSET_ALIGNMENT).is_none() {
-            let Some((from, to)) = corridor_through(&points, 5.0) else {
+            let Some(corridor) = corridor_along(&points, 5.0, 0.5 * tile_height) else {
                 return Err(Error::new(
                     ErrorCode::InvalidArgument,
                     "the services drawn are one point: name a corridor with alignment=",
                 ));
             };
-            lines.push(format!(
-                "ALIGN NEW {PLANSET_ALIGNMENT} {},{} {},{}",
-                metres(from.x),
-                metres(from.y),
-                metres(to.x),
-                metres(to.y)
-            ));
+            let pis: Vec<String> = corridor
+                .iter()
+                .map(|p| format!("{},{}", metres(p.x), metres(p.y)))
+                .collect();
+            lines.push(format!("ALIGN NEW {PLANSET_ALIGNMENT} {}", pis.join(" ")));
         } else {
             set.notes.push(format!(
                 "the tiles follow the alignment {PLANSET_ALIGNMENT} the drawing has already"
@@ -582,7 +674,7 @@ pub fn plan_set_lines(
     };
     lines.push(format!(
         "GENERATE along alignment={} scale={} overlap={} series={} {services_hide} \
-         alignments=off{frame} replace=on",
+         alignments=off pointmarks=off{frame} replace=on",
         command_word(&alignment)?,
         metres(request.scale),
         metres(request.overlap),
@@ -596,7 +688,7 @@ pub fn plan_set_lines(
         ])?;
         lines.push(format!(
             "GENERATE along alignment={} scale={} overlap={} series={} {drainage_hide} \
-             alignments=off{frame}",
+             alignments=off pointmarks=off{frame}",
             command_word(&alignment)?,
             metres(request.scale),
             metres(request.overlap),
@@ -608,7 +700,7 @@ pub fn plan_set_lines(
     let overview_hide = hidden(&[String::from(ANNOTATION_LAYER)])?;
     for (layer, _, _) in &series {
         lines.push(format!(
-            "GENERATE overview series={} {overview_hide} alignments=off",
+            "GENERATE overview series={} {overview_hide} alignments=off pointmarks=off",
             command_word(layer)?
         ));
     }

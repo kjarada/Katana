@@ -1649,6 +1649,9 @@ impl SheetPainter<'_, '_> {
             raster: Some(Arc::new(CanvasRasterBackend)),
             // The view's own choice: a plan set laid out along a corridor leaves it out.
             alignments: viewport.alignments,
+            point_marks: viewport.point_marks,
+            // A sheet's plan clips at its edge: a note there is drawn moved in, whole.
+            notes_inside: true,
             ..PlanPaintOptions::default()
         };
         let drawn = paint_plan(

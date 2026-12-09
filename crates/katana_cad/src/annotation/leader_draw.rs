@@ -57,6 +57,16 @@ pub(crate) fn code_properties() -> &'static [String] {
     })
 }
 
+/// The centre of a laid-out text box (its four corners).
+fn box_centre(corners: &[Point2]) -> Point2 {
+    let mut sum = Vec2::new(0.0, 0.0);
+    for &corner in corners {
+        sum += Vec2::new(corner.x, corner.y);
+    }
+    let n = cpp::max(1.0, corners.len() as f64);
+    Point2::new(sum.x / n, sum.y / n)
+}
+
 /// The arrowhead `head` of `size` model units at `tip` pointing along `along`
 /// (a unit vector, away from the line): the shapes dimension_draw draws, as
 /// strokes and fills. Exposed for the tests.
@@ -240,6 +250,36 @@ pub fn build_leader_level(
                 &appearance,
                 measure,
             );
+            // A framed note reads as a paragraph, its lines flush left in the
+            // box whichever side of the tip it stands (as a utility plan's
+            // boxed notes are set); the block keeps its place, only its lines
+            // move. An open note keeps MLEADER's flush-to-the-landing lines.
+            if leader.callout == CalloutShape::Box
+                && text_direction.justify == TextJustify::MiddleRight
+                && note.contains('\n')
+            {
+                let flush = layout_text(
+                    &note,
+                    at,
+                    text_direction.rotation,
+                    TextJustify::MiddleLeft,
+                    &appearance,
+                    measure,
+                );
+                if let (Some(right), Some(left)) =
+                    (note_drawing.text_boxes.first(), flush.text_boxes.first())
+                {
+                    let shift = box_centre(right) - box_centre(left);
+                    note_drawing = layout_text(
+                        &note,
+                        at + shift,
+                        text_direction.rotation,
+                        TextJustify::MiddleLeft,
+                        &appearance,
+                        measure,
+                    );
+                }
+            }
             if leader.callout == CalloutShape::Box && !note_drawing.text_boxes.is_empty() {
                 let along = Vec2::new(text_direction.rotation.cos(), text_direction.rotation.sin());
                 let up = along.perpendicular();

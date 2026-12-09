@@ -398,6 +398,7 @@ fn viewport_json(viewport: &Viewport) -> Json {
     // Written only when off, so a set that never turned them off is written
     // byte for byte as before, and reads in an older build.
     put_flag(&mut json, "alignments", viewport.alignments, d.alignments);
+    put_flag(&mut json, "point_marks", viewport.point_marks, d.point_marks);
     json
 }
 
@@ -481,6 +482,7 @@ fn viewport_from(json: &Json) -> Read<Viewport> {
     viewport.series = json.value("series", d.series.clone())?;
     viewport.emphasis = json.value("emphasis", d.emphasis.clone())?;
     viewport.alignments = json.value("alignments", d.alignments)?;
+    viewport.point_marks = json.value("point_marks", d.point_marks)?;
     Ok(viewport)
 }
 

@@ -4573,6 +4573,16 @@ impl SheetEditor {
                         self.view_set(&id, if on { "alignments=on" } else { "alignments=off" });
                     }
                 });
+                field_tick(ui, |ui| {
+                    if let Some(on) = self.fields.check(
+                        ui,
+                        "sheetViewportPointMarks",
+                        "Survey shot marks",
+                        v.point_marks,
+                    ) {
+                        self.view_set(&id, if on { "pointmarks=on" } else { "pointmarks=off" });
+                    }
+                });
                 let automatic = automatic_grid_interval(
                     resolve_plan_viewport_on_sheet(v, &source, set, index).scale,
                 );

@@ -435,26 +435,33 @@ pub struct NoteSpread {
     /// Degrees, as VIEW LIST gives a sheet's plan its rotation=: viewrotation=, written only for a
     /// view that is turned.
     pub view_rotation: f64,
+    /// slide=on: a tip on a line may slide along it, to a place where its note still says the
+    /// same, when its note has nowhere clear near where it is (cad's leader_spread).
+    pub slide: bool,
 }
 
 impl NoteSpread {
-    /// ` viewrotation=<deg>` for a turned view; nothing for one that is not, whose line is the
-    /// line it always was.
-    fn view_rotation_words(&self) -> String {
+    /// ` viewrotation=<deg>` for a turned view and ` slide=on` when tips may slide; nothing for
+    /// neither, whose line is the line it always was.
+    fn words(&self) -> String {
+        let mut words = String::new();
         if self.view_rotation != 0.0 && self.view_rotation.is_finite() {
-            format!(" viewrotation={}", format_exact_real(self.view_rotation))
-        } else {
-            String::new()
+            words.push_str(&format!(" viewrotation={}", format_exact_real(self.view_rotation)));
         }
+        if self.slide {
+            words.push_str(" slide=on");
+        }
+        words
     }
 }
 
-/// LEADER FOR's every= and minlength=, model metres; 0 leaves each out (one leader halfway along,
-/// whatever the length).
+/// LEADER FOR's every=, minlength= and repeat=, model metres; 0 leaves each out (one leader halfway
+/// along, whatever the length, and every note made however near one saying the same).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LeaderAlong {
     pub every: f64,
     pub min_length: f64,
+    pub repeat: f64,
 }
 
 impl LeaderAlong {
@@ -465,6 +472,9 @@ impl LeaderAlong {
         }
         if self.min_length > 0.0 && self.min_length.is_finite() {
             words.push_str(&format!(" minlength={}", format_exact_real(self.min_length)));
+        }
+        if self.repeat > 0.0 && self.repeat.is_finite() {
+            words.push_str(&format!(" repeat={}", format_exact_real(self.repeat)));
         }
         words
     }
@@ -514,7 +524,7 @@ pub fn leaders_for_line_spread(
         format!(
             " spread={}{}",
             format_exact_real(spread.gap),
-            spread.view_rotation_words()
+            spread.words()
         )
     });
     // The options first: a WHERE in the scope's words takes every key=value after it.
@@ -539,7 +549,7 @@ pub fn leaders_spread_line(scope: &str, spread: NoteSpread) -> Result<String> {
     Ok(format!(
         "LEADER SPREAD gap={}{} {}",
         format_exact_real(spread.gap),
-        spread.view_rotation_words(),
+        spread.words(),
         scope.trim()
     ))
 }
@@ -1158,6 +1168,8 @@ pub struct LeaderManagerDialog {
     renumber_start: i64,
     renumber_order: BalloonOrder,
     renumber_scoped: bool,
+    /// Spread Overlapping Notes and Make Leaders let a tip slide along its line (slide=on).
+    slide_tips: bool,
     arrange_report: String,
     /// Whether Align Selected Leaders has leaders to align, and Renumber Balloons balloons to
     /// number (`update_arrange_ready`): each greys with nothing to act on.
@@ -1286,6 +1298,7 @@ impl LeaderManagerDialog {
             renumber_start: 1,
             renumber_order: BalloonOrder::Id,
             renumber_scoped: false,
+            slide_tips: false,
             arrange_report: String::new(),
             align_ready: false,
             renumber_ready: false,
@@ -2628,6 +2641,7 @@ impl LeaderManagerDialog {
         NoteSpread {
             gap: DEFAULT_GAP_MM,
             view_rotation: self.view_turn.as_ref().map_or(0.0, |turn| turn()),
+            slide: self.slide_tips,
         }
     }
 
@@ -2795,6 +2809,10 @@ impl LeaderManagerDialog {
             // The notes it could not clear, to be dragged by hand.
             if let Some(still) = record.value("still") {
                 self.arrange_report.push_str(&format!(" still={still}"));
+            }
+            // Leader lines still crossing another's, said only when any do.
+            if let Some(crossing) = record.value("crossing").filter(|&count| count != "0") {
+                self.arrange_report.push_str(&format!(" crossing={crossing}"));
             }
         }
         true
@@ -3704,6 +3722,22 @@ impl LeaderManagerDialog {
                                 ALIGN_SPACING,
                             );
                         });
+                    });
+                }
+                {
+                    dialog::section(ui, "Keep the notes apart");
+                    dialog::labelled(ui, "", |ui| {
+                        check(
+                            ui,
+                            "leaderSpreadSlide",
+                            "Tips may slide along their line",
+                            &mut self.slide_tips,
+                        )
+                        .on_hover_text(
+                            "Spread Overlapping Notes and Make Leaders may move a tip along the \
+                             line it is on, to a place where its note says the same, when the note \
+                             has nowhere clear near where it is (slide=on)",
+                        );
                     });
                 }
                 {

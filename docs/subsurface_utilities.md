@@ -774,6 +774,23 @@ Through a real import, `located_services.geojson` draws and reports what
 `schedule.csv` does, word for word
 (`cli.utility_draw_takes_the_services_an_import_left_in_the_drawing`).
 
+**The survey's own styles are kept** (2026-12-09, the owner's "i dont like
+how linestyles lost, i cannot see --EU--"). A coded survey styles its
+strings and shots - an underground electricity line in its dashed "--EU--"
+linestyle, a drainage pipe in its blue one, a pit in its square symbol - and
+the services drawn ByLayer on their quality-level layers had lost them. Now a
+run drawn from a string takes the string's own style (`GeometryServices::line_styles`),
+and a point drawn on a shot the shot's (`vertex_styles`), when the source has
+one rather than its layer's; a source styled ByLayer draws as before, and a
+schedule, which carries no style, draws as before. `REGRADE` gives the runs it
+draws again the style of the runs it replaces. The quality level is still
+the layer, and its linetype stays the layer's for a run with no style of its
+own: where the survey styled a run, its style is the run's look, the
+quality level read from the layer and the legend
+(`utility_geometry::the_services_drawn_keep_the_surveys_own_linestyle_and_point_symbol`).
+Rejected: drawing each run in its quality level's linetype regardless, which
+is what lost the "--EU--" the reader identifies the service by.
+
 Rejected:
 
 - **Marking the survey's own entities as the services in place.** A DXF's or
@@ -942,8 +959,12 @@ undoable as if typed, and refused in its own words; `PREVIEW` lists them
    Drainage Pipe" by default), `callout=box`, one each `every=` metres along
    a run and none on a run shorter than `minlength=` (0.2 and 0.01 of the
    scale: 100 m and 5 m at 1:500, about once on each sheet a main crosses,
-   as the reference labels them, and nothing on the stubs into pits), kept
-   apart (`spread=on`), on `annotation/<series>` so each series' plans can
+   as the reference labels them, and nothing on the stubs into pits), a
+   note not made again within half of `every=` of one saying the same
+   (`repeat=`: a service split into runs at each change of quality level
+   was noted once a run, the same words side by side), kept apart
+   (`spread=on`, `slide=on`: in a crowded junction a note's tip may slide
+   along its run, where the note says the same, out of the crowd), on `annotation/<series>` so each series' plans can
    hide the other's. The drainage is noted more often (`drainageevery=`,
    0.08 of the scale, 40 m at 1:500: about once between most pits, as the
    reference's drainage plans are), and each pipe's size is written along it
@@ -961,11 +982,18 @@ undoable as if typed, and refused in its own words; `PREVIEW` lists them
    under its services, the NSW imagery at 0.45 about the same (0.55 gave
    158). Headless it is
    left out and the reply says so (ONLINE is the window's).
-4. The corridor: `alignment=`, or a straight one through the runs' principal
-   axis, five metres past the last (`corridor_through`), named `planset`.
+4. The corridor: `alignment=`, or one through the runs that bends as they
+   do (`corridor_along`): their vertices in order along their principal
+   axis, in stretches of half a tile's height (62.5 m at 1:500), each
+   stretch's middle a point - its median across, so a stray service does not
+   pull it - the bends of less than a fifth of a stretch dropped, five metres
+   past the last; a straight job is two points, a job that turns at a
+   junction bends there. Named `planset`.
 5. `GENERATE along` for each series (`docs/plotting.md`, "Series and their
    overviews"), `alignments=off` so the corridor that only laid the tiles out
-   is not drawn on them, hiding every top-level layer that is not the
+   is not drawn on them, and `pointmarks=off` so the survey's shots and the
+   services' vertices draw no crosses (a pit's symbol still draws), hiding
+   every top-level layer that is not the
    series' own or its notes' - the survey's source strings, ground detail
    and points - and the other series; then `GENERATE overview` of each, which
    shows both series and the extent without the notes, in the series' frame.
@@ -991,18 +1019,20 @@ it).
 
 ## Not done
 
-- `UTILITY PLANSET`, compared with the reference set (2026-12-09):
-  - a note whose run lies near a plan's edge can be cut by the edge: the notes
-    are placed and kept apart in the drawing, once, not per sheet;
-  - a note left of its tip has its lines set to the right, where the
-    reference's boxes are set left either way;
-  - the drainage is drawn in the stormwater colour, green, where the
-    reference's NSW plans draw it blue: the type colours are the drawing's
-    (UTILITY DRAW), not the customisation's;
-  - pits are drawn as their survey points, not as the reference's square pit
-    symbols with "375 Dia" at each pipe entering;
-  - a corridor that bends is one straight line unless `alignment=` names one;
-  - the sheets' tiles are north-up and do not turn to follow a diagonal job.
+- `UTILITY PLANSET`, compared with the reference set (2026-12-09; the
+  notes cut at a plan's edge, the boxed notes' alignment, the lost survey
+  linestyles and pit symbols, the shots' crosses, crossing leader lines and
+  the straight corridor were fixed on 2026-12-09, above and in
+  `docs/annotation.md`):
+  - the drainage takes its colour from the survey's pipe style where the
+    survey styled it; drawn from a schedule, or a survey styled ByLayer, it
+    is the stormwater type colour, green, not the reference's blue: the type
+    colours are the drawing's (UTILITY DRAW), not the customisation's;
+  - a pit is drawn as its shot's symbol where the survey gave it one; the
+    reference's "375 Dia" at each pipe entering a pit is not written;
+  - the sheets' tiles are north-up and do not turn to follow a diagonal job,
+    as the reference's are: a plan set's sheets match on the overview's key
+    plan, each tile a "Sheet N" square on a north-up map.
 
 - A service drawn from the drawing does not follow its survey: a string
   moved after the draw leaves the service where it was drawn. Move the
@@ -1022,9 +1052,9 @@ it).
   one entity selected; picking the works in the drawing while the dialog
   waits is not offered.
 - `REGRADE` leaves a quality-level layer it has emptied (a line no longer
-  QL-C anywhere) in the layer table, and draws new runs ByLayer, not in a
-  style or colour a person gave the old ones: the runs are derived output,
-  and removing a layer is `PURGE`'s decision, not a regrade's.
+  QL-C anywhere) in the layer table: removing a layer is `PURGE`'s decision,
+  not a regrade's. It keeps the old runs' style on the new ones, but not a
+  colour a person gave them: the runs are derived output.
 - A drawing made by a `UTILITY DRAW` before 2026-09-26 has points without
   `utility.order` and the rest of the row, and is refused by name; draw its
   schedule again.

@@ -896,6 +896,15 @@ pub struct LeadersForOptions {
     /// leader (skipped and counted) - the stubs at a pit a plan leaves to the
     /// pit's own note. None: every length.
     pub min_length: Option<f64>,
+    /// Model metres: a leader whose note says what one made before it says,
+    /// its tip within this of that one's, is not made (skipped and counted) -
+    /// a service split into runs at each change of quality level would
+    /// otherwise be noted once a run, the same words side by side. None:
+    /// every note made.
+    pub repeat: Option<f64>,
+    /// With spread: a tip may slide along its line where its note has nowhere
+    /// clear (SpreadRoom::slide; slide=on).
+    pub slide: bool,
 }
 
 impl Default for LeadersForOptions {
@@ -909,6 +918,8 @@ impl Default for LeadersForOptions {
             view_rotation: 0.0,
             every: None,
             min_length: None,
+            repeat: None,
+            slide: false,
         }
     }
 }
@@ -945,6 +956,7 @@ pub fn leaders_for(
 ) -> Result<LeadersFor> {
     let targets = unique(targets);
     let plan = plan_leaders_for(model, &targets, options, scale)?;
+    let mut said = Said::default();
     let mut skipped = 0;
     let mut first_skip = String::new();
     let mut changes = ChangeSet::default();
@@ -971,13 +983,21 @@ pub fn leaders_for(
                 .first_number
                 .map(|first| first + changes.add.len() as i64);
             match leader_for_one(model, place, options, &plan, number, context) {
-                Ok(leader) => changes.add.push(Entity {
-                    geometry: Geometry::Leader(leader),
-                    layer: attributes.layer.clone(),
-                    style: attributes.style.clone(),
-                    color: attributes.color,
-                    ..Entity::default()
-                }),
+                Ok(leader) => match said.repeated(model, &leader, options, context) {
+                    Some(why) => {
+                        skipped += 1;
+                        if first_skip.is_empty() {
+                            first_skip = why;
+                        }
+                    }
+                    None => changes.add.push(Entity {
+                        geometry: Geometry::Leader(leader),
+                        layer: attributes.layer.clone(),
+                        style: attributes.style.clone(),
+                        color: attributes.color,
+                        ..Entity::default()
+                    }),
+                },
                 Err(why) => {
                     skipped += 1;
                     if first_skip.is_empty() {
@@ -1006,6 +1026,7 @@ pub fn leaders_for(
             SpreadRoom {
                 gap: gap_mm,
                 horizontal: options.view_rotation,
+                slide: options.slide,
             },
         )?),
         None => None,
@@ -1071,6 +1092,7 @@ fn spread_new_leaders(
         SpreadRoom {
             gap: katana_entity::annotation::annotation_model_size(gap_mm, scale),
             horizontal: room.horizontal,
+            slide: room.slide,
         },
     );
     let mut spread = leaders.into_iter();
@@ -1082,6 +1104,46 @@ fn spread_new_leaders(
         }
     }
     Ok(count)
+}
+
+/// The notes LEADER FOR has made so far and where their tips are, for
+/// repeat=: a note saying what one of them says, its tip within repeat= of
+/// that one's, is not made.
+#[derive(Default)]
+struct Said(Vec<(String, Point2)>);
+
+impl Said {
+    /// Why `leader` is not made - it repeats a note made within repeat= -
+    /// or None, when it is, and it is then remembered.
+    fn repeated(
+        &mut self,
+        model: &Model,
+        leader: &LeaderGeometry,
+        options: &LeadersForOptions,
+        context: &LeaderContext,
+    ) -> Option<String> {
+        let within = options.repeat?;
+        let tip = *leader.vertices.first()?;
+        let says = leader_says(model, leader, context);
+        if says.is_empty() {
+            return None;
+        }
+        if let Some((_, there)) = self
+            .0
+            .iter()
+            .find(|(note, there)| *note == says && there.distance_to(tip) <= within)
+        {
+            return Some(format!(
+                "a note at {},{} would say what the one {} away says, within repeat={}",
+                format_exact_real(tip.x),
+                format_exact_real(tip.y),
+                format_exact_real(there.distance_to(tip)),
+                format_exact_real(within)
+            ));
+        }
+        self.0.push((says, tip));
+        None
+    }
 }
 
 /// What LEADER FOR works out once for all its targets: where the note goes
@@ -1195,7 +1257,7 @@ fn leader_places(
 // The length of what LEADER FOR can put several tips along - a line, an arc,
 // an open polyline - and None for everything else (a point has no length to
 // be short of).
-fn linear_length(entity: &Entity) -> Option<f64> {
+pub(crate) fn linear_length(entity: &Entity) -> Option<f64> {
     match &entity.geometry {
         Geometry::Line(line) => Some(line.start.distance_to(line.end)),
         Geometry::Arc(arc) => Some(arc.length()),
@@ -1207,7 +1269,7 @@ fn linear_length(entity: &Entity) -> Option<f64> {
 
 // The place `station` model units along `entity` (one linear_length measures),
 // named as natural_anchor names halfway.
-fn anchor_at_station(entity: &Entity, station: f64) -> Option<AnchorRef> {
+pub(crate) fn anchor_at_station(entity: &Entity, station: f64) -> Option<AnchorRef> {
     let mut reference = AnchorRef {
         entity: entity.id,
         point: AnchorPoint::Along,
@@ -1313,6 +1375,7 @@ pub fn preview_leaders_for(
 ) -> Result<LeadersForPreview> {
     let targets = unique(targets);
     let plan = plan_leaders_for(model, &targets, options, scale)?;
+    let mut said = Said::default();
     let mut preview = LeadersForPreview::default();
     for &id in &targets {
         let Some(target) = model.entities.find(id) else {
@@ -1342,13 +1405,19 @@ pub fn preview_leaders_for(
                 kind: String::from(to_string(target.r#type())),
                 ..LeaderForPreviewRow::default()
             };
-            let said = leader_for_one(model, place, options, &plan, number, context);
-            let stop = said.is_err();
-            match said {
-                Ok(leader) => {
-                    row.says = leader_says(model, &leader, context);
-                    preview.made += 1;
-                }
+            let made = leader_for_one(model, place, options, &plan, number, context);
+            let stop = made.is_err();
+            match made {
+                Ok(leader) => match said.repeated(model, &leader, options, context) {
+                    Some(why) => {
+                        row.skipped = why;
+                        preview.skipped += 1;
+                    }
+                    None => {
+                        row.says = leader_says(model, &leader, context);
+                        preview.made += 1;
+                    }
+                },
                 Err(why) => {
                     row.skipped = why;
                     preview.skipped += 1;

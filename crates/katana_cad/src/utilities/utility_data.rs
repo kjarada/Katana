@@ -918,8 +918,19 @@ pub fn plan_utility_regrade(
         }
         if !same_runs {
             changes.remove.extend_from_slice(&service.runs);
+            // The style the old runs were drawn in (the survey's linestyle, or one a person
+            // gave them) goes on to the new: a regrade grades again, it does not restyle.
+            let kept_style = service
+                .runs
+                .iter()
+                .filter_map(|&id| model.entities.find(id))
+                .find_map(own_style);
             for &run in &runs {
-                changes.add.push(run.clone());
+                let mut run = run.clone();
+                if let Some(style) = &kept_style {
+                    run.style.clone_from(style);
+                }
+                changes.add.push(run);
             }
             changed = true;
         }
@@ -1076,6 +1087,14 @@ pub struct GeometryServices {
     /// With DISAGREE=most, each attribute a line took by the most of its
     /// points: "line TN#864: utility.diameter 0.1, said by 3 of its 5 points".
     pub decided: Vec<String>,
+    /// The style each service's source line was drawn in (a survey code's
+    /// linestyle, "ELEC Line - Underground"), by line id: its runs are drawn
+    /// in it, so a plan shows the service as the survey drew it. A line in no
+    /// style of its own (ByLayer) has none here.
+    pub line_styles: BTreeMap<String, String>,
+    /// The style of the point each vertex was read from (a pit's symbol), by
+    /// (line id, vertex id): the vertex's point is drawn in it.
+    pub vertex_styles: BTreeMap<(String, String), String>,
     /// In the order drawn: by the id of the entity each was read from.
     pub lines: Vec<UtilityLine>,
     /// lines[i] was read from sources[i].
@@ -1826,6 +1845,9 @@ pub fn read_geometry_services(
                     }
                 }
                 used.insert(point.id);
+                if let Some(style) = own_style(point) {
+                    out.vertex_styles.insert((id.clone(), vertex_id.clone()), style);
+                }
             }
             vertex
                 .properties
@@ -1855,6 +1877,9 @@ pub fn read_geometry_services(
         }
         let members: Vec<&Entity> = row.iter().collect();
         let read = read_service(&id, &members)?;
+        if let Some(style) = own_style(run) {
+            out.line_styles.insert(id.clone(), style);
+        }
         out.lines.push(read.line);
         out.sources.push(run.id);
     }
@@ -1892,8 +1917,17 @@ pub fn geometry_service_keys(services: &GeometryServices) -> String {
     )
 }
 
+// An entity's own style, when it has one rather than its layer's.
+fn own_style(entity: &Entity) -> Option<String> {
+    let style = entity.style.trim();
+    (!style.is_empty() && !style.eq_ignore_ascii_case("ByLayer")).then(|| String::from(style))
+}
+
 /// The drawing of `services`, as draw_utilities draws a schedule, each point
-/// carrying the entity its line was read from (keys::SOURCE).
+/// carrying the entity its line was read from (keys::SOURCE), each run drawn in
+/// its source line's style and each point in its shot's (line_styles,
+/// vertex_styles): the survey's linestyles and pit symbols kept on the plan
+/// (2026-12-09: the services drawn ByLayer had lost them).
 pub fn draw_geometry_services(
     services: &GeometryServices,
     options: &UtilityDrawOptions,
@@ -1906,12 +1940,21 @@ pub fn draw_geometry_services(
             .or_insert_with(|| format!("#{source}"));
     }
     for entity in &mut drawing.entities {
-        if entity.r#type() != EntityType::Point {
-            continue;
-        }
         let Some(line) = value_of(entity, keys::LINE).map(property_to_string) else {
             continue;
         };
+        if entity.r#type() != EntityType::Point {
+            if matches!(entity.geometry, Geometry::Polyline(_))
+                && let Some(style) = services.line_styles.get(&line)
+            {
+                entity.style.clone_from(style);
+            }
+            continue;
+        }
+        let vertex = value_of(entity, keys::VERTEX).map(property_to_string);
+        if let Some(style) = vertex.and_then(|vertex| services.vertex_styles.get(&(line.clone(), vertex))) {
+            entity.style.clone_from(style);
+        }
         if let Some(found) = source_of.get(line.as_str()) {
             entity
                 .properties

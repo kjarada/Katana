@@ -105,7 +105,7 @@ use katana_entity::display::{ResolvedDisplay, resolve_display};
 use katana_entity::entity_geometry::bounding_box;
 use katana_entity::{
     Color as EntityColor, ColourTable, DimensionStyle, Entity, Geometry, HatchPattern,
-    LeaderContext, Model, StyleLibrary, TextGeometry, TextJustify,
+    LeaderContext, LeaderGeometry, Model, StyleLibrary, TextGeometry, TextJustify,
 };
 use katana_geometry::alignment::solve_alignment;
 use katana_geometry::chording::{chord_arc, chord_circle};
@@ -301,6 +301,15 @@ pub struct PlanPaintOptions<'a> {
     pub point_clouds: bool,
     pub meshes: bool,
     pub alignments: bool,
+    /// A point with no symbol of its own is drawn as a small cross: a survey shot's mark. Off,
+    /// such a point draws nothing - a plan set's sheets show the services and their pits'
+    /// symbols, not every shot along them (2026-12-09) - while a point that has a symbol still
+    /// draws it.
+    pub point_marks: bool,
+    /// A leader whose tip is in a north-up view and whose note runs past its edge is drawn with
+    /// its note moved inside (note_kept_inside). On for a sheet's plan, whose edge clips; off
+    /// for the plan view, which pans.
+    pub notes_inside: bool,
     /// Paper only. The finest imagery is embedded at, in dots per inch of paper, and the most
     /// pixels one image may have. Imagery at the plot's own resolution would be enormous and no
     /// sharper to the eye: an A1 page at 300 dpi is 70 megapixels, 280 MB of RGBA before
@@ -378,6 +387,8 @@ impl Default for PlanPaintOptions<'_> {
             point_clouds: true,
             meshes: true,
             alignments: true,
+            point_marks: true,
+            notes_inside: false,
             raster_dpi_cap: 200.0,
             raster_pixel_cap: 16_000_000,
             thin_lines: false,
@@ -2990,6 +3001,9 @@ impl<'p> PlanPainter<'p> {
     fn draw_geometry(&mut self, geometry: &Geometry) {
         match geometry {
             Geometry::Point(point) => {
+                if !self.options.point_marks {
+                    return;
+                }
                 let p = self.to_screen(point.position);
                 let r = self.mark_pixels();
                 self.canvas
@@ -3046,6 +3060,17 @@ impl<'p> PlanPainter<'p> {
                     self.leader_context(),
                     self.frame.sheet_horizontal(),
                 );
+                let drawing = match self.note_kept_inside(leader, &drawing) {
+                    Some(moved) => build_leader_level(
+                        self.annotation_model(),
+                        &moved,
+                        self.options.annotation_scale,
+                        &self.annotation_fonts.measure(),
+                        self.leader_context(),
+                        self.frame.sheet_horizontal(),
+                    ),
+                    None => drawing,
+                };
                 self.draw_annotation(&drawing);
             }
             Geometry::Dimension(dimension) => {
@@ -3306,6 +3331,55 @@ impl<'p> PlanPainter<'p> {
             .leaders
             .as_deref()
             .unwrap_or(no_leader_context())
+    }
+
+    /// The leader with its note moved wholly inside the view, when the options keep notes inside
+    /// (a sheet's plan), its tip is in the view and its note runs past an edge: every vertex but
+    /// the tip moved by the least shift that brings the note in, a paper millimetre clear of the
+    /// edge. A sheet's plan clips what it draws, and a note cut by the frame cannot be read
+    /// (2026-12-09: the plan set's notes were placed once in the drawing, not per sheet); the
+    /// leader in the drawing is not changed, only how this view draws it. None when nothing
+    /// moves: the note is inside, the tip is not in the view, the view is turned (its visible box
+    /// is then the turned rectangle's bounds, not its edges) or the note is wider than the view.
+    fn note_kept_inside(&self, leader: &LeaderGeometry, drawn: &Drawing) -> Option<LeaderGeometry> {
+        if !self.options.notes_inside || self.frame.rotation != 0.0 {
+            return None;
+        }
+        let tip = *leader.vertices.first()?;
+        let view = self.visible;
+        if !view.contains(tip) || leader.vertices.len() < 2 {
+            return None;
+        }
+        let mut note = Box2::default();
+        for corner in drawn.text_boxes.iter().chain(&drawn.outlines).flatten() {
+            note.expand(*corner);
+        }
+        if note.empty() {
+            return None;
+        }
+        let clear = annotation_model_size(1.0, self.options.annotation_scale);
+        let inside = view.inflated(-clear);
+        let shift = |low: f64, high: f64, min: f64, max: f64| -> Option<f64> {
+            if high - low > max - min {
+                None
+            } else if low < min {
+                Some(min - low)
+            } else if high > max {
+                Some(max - high)
+            } else {
+                Some(0.0)
+            }
+        };
+        let dx = shift(note.min.x, note.max.x, inside.min.x, inside.max.x)?;
+        let dy = shift(note.min.y, note.max.y, inside.min.y, inside.max.y)?;
+        if dx == 0.0 && dy == 0.0 {
+            return None;
+        }
+        let mut moved = leader.clone();
+        for vertex in moved.vertices.iter_mut().skip(1) {
+            *vertex = Point2::new(vertex.x + dx, vertex.y + dy);
+        }
+        Some(moved)
     }
 
     fn annotation_target(&self, pen: Pen) -> AnnotationPaintTarget<'p> {
