@@ -18,6 +18,7 @@
 //! The layer tree, which the C++ left unnamed, is drawn as rows a person clicks; `--toggle-layer`
 //! reaches it through `toggle_layer_through_panel`, which flips a layer's box as a click does.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use egui::{Align, Context, Key, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2};
@@ -36,6 +37,7 @@ use crate::drive::controls::{self, Choice, LineOptions};
 use crate::drive::registry::{TargetKind, TargetSpec, WINDOW, begin_target, end_target};
 use crate::host::Host;
 use crate::import_placement::DialogResult;
+use crate::layer_tree;
 use crate::shell::{DialogFrame, Workbench};
 use crate::survey::survey_workbench::POINTS_DOCK;
 use crate::theme::palette;
@@ -43,6 +45,9 @@ use crate::tools::flyout_button::{Strip, TOOL_BAR_PADDING_ALONG, tool_bar_strip}
 use crate::view_workspace::Scenery;
 
 // ---- the panels' state ----------------------------------------------------------------------
+
+/// How far either side of a column's seam a press takes it (column_seams_ui).
+const COLUMN_SEAM_REACH: f32 = 3.0;
 
 /// How a toolbar's strip is laid out (`MainWindow::strip_drawn`): along a docked line at `at`,
 /// `room` long, or wrapped in rows of a floating bar's `width`.
@@ -69,6 +74,13 @@ pub struct Panels {
     pub command_text: String,
     pub placeholder: String,
     pub layer_selected: Option<String>,
+    /// The Layers tree's branches whose layers beneath are shown (layers_ui): every branch closed
+    /// until its arrow is clicked, but those over the current layer, opened when it becomes
+    /// current, so the mark is never hidden in a closed branch.
+    pub layers_open: BTreeSet<String>,
+    /// The current layer whose branches were last opened: a layer made current is shown once,
+    /// and a person may close its branch again.
+    pub layers_revealed: String,
     pub reference_selected: Option<u64>,
     /// The Reference Data panel's referenceOpacity and referenceColour: the selected layer's,
     /// or the last shown while none of its kind is selected.
@@ -113,6 +125,8 @@ impl Default for Panels {
             command_text: String::new(),
             placeholder: String::from(super::executor::COMMAND_PLACEHOLDER),
             layer_selected: None,
+            layers_open: BTreeSet::new(),
+            layers_revealed: String::new(),
             reference_selected: None,
             reference_opacity: Choice::at(0),
             reference_colour: Choice::at(0),
@@ -407,12 +421,13 @@ impl MainWindow {
         // out in (main_window::docking).
         let shown = |name: &str| self.ui.bars.shown(name);
         let lines = self.bar_lines(&arrange(&composed.bars, &shown));
-        let geometry = layout::geometry(
+        let geometry = layout::geometry_with(
             screen,
             &docked,
             right_extra,
             &lines,
             self.ui.docking.panels.band_breadths(),
+            self.ui.docking.panel_widths,
         );
         self.ui.docking.screen = screen;
         self.ui.docking.views = geometry.views_and_bands;
@@ -883,6 +898,53 @@ impl MainWindow {
         }
         if let Some(rect) = geometry.command_line {
             self.window_panel_at(ui, rect, "CommandLineDock");
+        }
+        self.column_seams_ui(ui, geometry);
+    }
+
+    /// The seams between the side columns and the views, each a named control a drag of which
+    /// widens or narrows its column (`LeftColumnSeam`, `RightColumnSeam`; layout::PanelWidths),
+    /// as the torn-off menus' bands are sized by theirs. The panels kept the design's 240 points
+    /// whatever their contents (the owner, 2026-12-14: "the panels dont resize horizontally like
+    /// the layers panel").
+    fn column_seams_ui(&mut self, ui: &mut Ui, geometry: &Geometry) {
+        use crate::drive::registry::{ControlKind, ControlRecord, record};
+        let left = geometry.layers.into_iter().chain(geometry.lower_left).reduce(|a, b| a.union(b));
+        for (column, is_left) in [(left, true), (geometry.properties, false)] {
+            let Some(column) = column else {
+                continue;
+            };
+            let x = if is_left { column.max.x } else { column.min.x - layout::SEPARATOR };
+            let seam = Rect::from_min_max(
+                Pos2::new(x, column.min.y),
+                Pos2::new(x + layout::SEPARATOR, column.max.y),
+            );
+            // Three points either side of the 4 point seam, 10 in all: the seam alone was too
+            // thin a target, as the menu bands' seams were.
+            let grab = seam.expand2(Vec2::new(COLUMN_SEAM_REACH, 0.0));
+            let name = if is_left { "LeftColumnSeam" } else { "RightColumnSeam" };
+            let response = ui
+                .interact(grab, egui::Id::new(("katanaColumnSeam", name)), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            let mut control = ControlRecord::new(name, ControlKind::Other);
+            control.enabled = true;
+            control.visible = true;
+            record(ui, &response, control);
+            if response.hovered() || response.dragged() {
+                ui.painter()
+                    .rect_filled(seam, 0.0, palette::accent().to_egui().gamma_multiply(0.6));
+            }
+            if response.dragged() {
+                let delta = response.drag_delta().x;
+                let widths = &mut self.ui.docking.panel_widths;
+                // From the width as drawn, not as kept: a column the window narrowed to keep the
+                // views their room grows from where the person sees it.
+                if is_left {
+                    widths.left = layout::PanelWidths::kept(column.width() + delta);
+                } else {
+                    widths.right = layout::PanelWidths::kept(column.width() - delta);
+                }
+            }
         }
     }
 
@@ -1550,8 +1612,10 @@ impl MainWindow {
             ..Layer::default()
         };
         let command = katana_commands::create_layer(layer);
-        if let Err(error) = self.exec.document.execute(command) {
-            self.exec.log_message(&error.describe(), true);
+        match self.exec.document.execute(command) {
+            // The new layer's row shown: the branches over it opened.
+            Ok(()) => crate::layer_tree::reveal_layer(&mut self.ui.panels.layers_open, name),
+            Err(error) => self.exec.log_message(&error.describe(), true),
         }
     }
 
@@ -2027,7 +2091,9 @@ fn properties_ui(window: &mut MainWindow, ui: &mut Ui) {
             if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
                 apply = true;
             }
-            if controls::button(ui, "PropertyStyleApply", "Apply")
+            // Words only: the row keeps Apply its 56 points beside the choice, and an icon would
+            // push it past the panel's edge.
+            if controls::button_as(ui, "PropertyStyleApply", "Apply", egui::Button::new("Apply"))
                 .on_hover_text("Apply Style: give the selected entities this style, in one undoable step.")
                 .clicked()
             {
@@ -2094,8 +2160,8 @@ fn apply_property_style(exec: &mut super::executor::Executor, text: &str) {
 
 // ---- the Layers panel -----------------------------------------------------------------------
 
-/// The Layers panel: its four tools, and the layers as a tree of rows - shown, locked, colour,
-/// count - the current layer marked "  <".
+/// The Layers panel: its tools, and the layers as a tree of rows - an arrow on each branch that
+/// opens and closes it, shown, locked, the current layer's mark, the name and its count.
 fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
     let mut asked: Option<&'static str> = None;
     ui.horizontal(|ui| {
@@ -2110,11 +2176,28 @@ fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
                 asked = Some(name);
             }
         }
+        group_rule(ui);
+        for (name, icon, label, tip) in [
+            ("LayerExpandAllButton", "LayerExpandAll", "Expand All", "Open every branch of the tree: every layer shown."),
+            ("LayerCollapseAllButton", "LayerCollapseAll", "Collapse All", "Close every branch: only the top layers shown."),
+        ] {
+            if panel_tool(ui, name, icon, label, tip).clicked() {
+                asked = Some(name);
+            }
+        }
     });
     let document = &window.exec.document;
     let layers = &document.model().layers;
+    // A layer made current is shown: its branches opened, once.
+    let current_layer = document.current_layer();
+    if window.ui.panels.layers_revealed != current_layer {
+        window.ui.panels.layers_revealed = String::from(current_layer);
+        layer_tree::reveal_layer(&mut window.ui.panels.layers_open, current_layer);
+    }
     let mut toggled: Option<(String, bool, bool)> = None;
     let mut made_current: Option<String> = None;
+    let mut opened: Option<(String, bool, bool)> = None;
+    let open = &window.ui.panels.layers_open;
     egui::ScrollArea::vertical()
         .id_salt("katanaLayerTree")
         .auto_shrink([false, false])
@@ -2122,14 +2205,47 @@ fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
             // A tree's rows are denser than a form's: a 22 point row, nothing between rows.
             ui.spacing_mut().interact_size.y = LIST_ROW;
             ui.spacing_mut().item_spacing = Vec2::new(crate::theme::style::GAP / 2.0, 0.0);
-            for path in layers.names() {
+            // By segment, so a branch's layers follow it: in plain name order "design 2" sorts
+            // between "design" and "design/surface" (LayerTable::has_children), and its row
+            // would stand among design's.
+            let mut paths = layers.names();
+            paths.sort_by(|a, b| a.split('/').cmp(b.split('/')));
+            // The rows drawn - those in no closed branch - with their depth and where their
+            // words start, first, so each row's guide lines know what follows it.
+            let rows: Vec<(String, usize, usize)> = paths
+                .into_iter()
+                .filter_map(|path| {
+                    let (depth, words, shown) =
+                        layer_tree::tree_place(&path, |over| layers.contains(over), open);
+                    shown.then_some((path, depth, words))
+                })
+                .collect();
+            let depths: Vec<usize> = rows.iter().map(|row| row.1).collect();
+            let guides = layer_tree::guides(&depths);
+            for (at, (path, depth, words)) in rows.iter().enumerate() {
+                let (path, depth) = (path.clone(), *depth);
                 let Some(layer) = layers.find(&path) else {
                     continue;
                 };
-                let depth = path.matches('/').count();
-                let leaf = path.rsplit('/').next().unwrap_or(&path).to_owned();
-                ui.horizontal(|ui| {
-                    ui.add_space(14.0 * depth as f32);
+                let leaf = path[*words..].to_owned();
+                let children_shown = depths.get(at + 1).is_some_and(|&next| next > depth);
+                let row = ui.horizontal(|ui| {
+                    ui.add_space(layer_tree::BRANCH_INDENT * depth as f32);
+                    // The branch's arrow, pointing at the name while closed and down while open;
+                    // a leaf keeps the slot empty so names line up.
+                    let branch = layers.has_children(&path);
+                    let slot = if branch {
+                        let is_open = open.contains(&path);
+                        let arrow =
+                            layer_tree::branch_arrow(ui, &format!("LayerExpand:{path}"), is_open);
+                        if arrow.clicked() {
+                            let whole = ui.input(|input| input.modifiers.shift);
+                            opened = Some((path.clone(), !is_open, whole));
+                        }
+                        arrow.rect
+                    } else {
+                        layer_tree::leaf_slot(ui)
+                    };
                     // Shown and locked as the eye and the padlock, lit while the layer is shown
                     // or locked and faint while it is not; a click flips each as its box did.
                     if row_switch(ui, "LayerVisible", layer.visible, if layer.visible { "Shown: click to hide" } else { "Hidden: click to show" })
@@ -2146,11 +2262,11 @@ fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
                     // and its name strong. It was a typed "  <" after the name, which read as part
                     // of it.
                     let current = path == document.current_layer();
-                    let (slot, _) =
+                    let (mark, _) =
                         ui.allocate_exact_size(Vec2::new(CURRENT_MARK_SLOT, LIST_ROW), Sense::hover());
                     if current {
                         ui.painter().circle_filled(
-                            slot.center(),
+                            mark.center(),
                             CURRENT_MARK_RADIUS,
                             palette::accent().to_egui(),
                         );
@@ -2163,7 +2279,19 @@ fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
                         RichText::new(leaf)
                     };
                     let picked = window.ui.panels.layer_selected.as_deref() == Some(path.as_str());
-                    let count = format!("{}", document.model().entities.count_on_layer(&path));
+                    // A closed branch counts what is on it and beneath it, so what its arrow
+                    // hides is still counted; an open one, its own, the rows beneath counting
+                    // theirs.
+                    let on = if layers.has_children(&path) && !open.contains(&path) {
+                        layers
+                            .subtree(&path)
+                            .iter()
+                            .map(|under| document.model().entities.count_on_layer(under))
+                            .sum()
+                    } else {
+                        document.model().entities.count_on_layer(&path)
+                    };
+                    let count = format!("{on}");
                     // One button the rest of the row: the name at its left, the count at its
                     // right in the secondary text, so the whole row is the target and the
                     // selection's band runs under both.
@@ -2190,9 +2318,34 @@ fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
                     if response.double_clicked() {
                         made_current = Some(path.clone());
                     }
+                    (slot, branch)
                 });
+                // The guide lines, in the indent the row left for them.
+                let (slot, branch) = row.inner;
+                layer_tree::paint_guides(
+                    ui,
+                    slot,
+                    row.response.rect.y_range(),
+                    &guides[at],
+                    branch,
+                    children_shown,
+                );
             }
         });
+    if let Some((path, open_it, whole)) = opened {
+        let layers = &window.exec.document.model().layers;
+        // Shift with the click opens or closes the branch and every branch beneath it.
+        let branches: Vec<String> = if whole {
+            layers
+                .subtree(&path)
+                .into_iter()
+                .filter(|under| layers.has_children(under))
+                .collect()
+        } else {
+            vec![path]
+        };
+        layer_tree::set_open(&mut window.ui.panels.layers_open, branches, open_it);
+    }
     if let Some((path, visible_column, checked)) = toggled {
         layer_box_changed(&mut window.exec, &path, visible_column, checked);
     }
@@ -2202,6 +2355,15 @@ fn layers_ui(window: &mut MainWindow, ui: &mut Ui) {
         window.exec.log_message(&error.describe(), true);
     }
     match asked {
+        Some("LayerExpandAllButton") => {
+            let layers = &window.exec.document.model().layers;
+            window.ui.panels.layers_open = layers
+                .names()
+                .into_iter()
+                .filter(|path| layers.has_children(path))
+                .collect();
+        }
+        Some("LayerCollapseAllButton") => window.ui.panels.layers_open.clear(),
         Some("LayerNewButton") => {
             if !window.exec.headless {
                 window.ui.dialogs.input = Some(InputDialog::text(

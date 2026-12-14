@@ -938,10 +938,36 @@ pub const SECTION_GAP: f32 = PADDING;
 /// and a colour of its own - and the gap above it, so it reads as a group's start: at the body's
 /// size it read as one more line of the form, 4 points under the field above it.
 pub fn section(ui: &mut Ui, title: &str) -> egui::Response {
+    section_icon(ui, crate::shell::glyphs::heading_icon(title), title)
+}
+
+/// The side of a heading's icon: the design's 16 point grid, beside the heading's text.
+pub const HEADING_ICON: f32 = 16.0;
+
+/// `section` with the icon `icon` (a name of crate::icons; None: none) before the heading, in its
+/// discipline's colour: what says, at a glance, what a group of a dialog is about (the owner,
+/// 2026-12-14: "add icons in all panels ... maybe add colors too"). `section` takes the icon its
+/// words go with (shell::glyphs). With no icon painter (a test's context) the heading is drawn
+/// alone, as it always was.
+pub fn section_icon(ui: &mut Ui, icon: Option<&str>, title: &str) -> egui::Response {
     if ui.cursor().min.y > ui.max_rect().min.y + 0.5 {
         ui.add_space((SECTION_GAP - ui.spacing().item_spacing.y).max(0.0));
     }
-    ui.label(RichText::new(title).text_style(TextStyle::Heading).strong())
+    let text = RichText::new(title).text_style(TextStyle::Heading).strong();
+    let texture = icon.and_then(|icon| {
+        crate::icons::texture(ui.ctx(), icon, HEADING_ICON, crate::icons::IconMode::Normal)
+    });
+    match texture {
+        Some(texture) => {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = crate::theme::style::GAP;
+                ui.add(egui::Image::new((texture.id(), egui::Vec2::splat(HEADING_ICON))));
+                ui.label(text)
+            })
+            .inner
+        }
+        None => ui.label(text),
+    }
 }
 
 /// A group of a dialog's body: its heading (`section`) and under it the rows `add` draws, top

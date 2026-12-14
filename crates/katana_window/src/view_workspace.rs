@@ -534,6 +534,9 @@ struct Shared {
     /// Kept for its life: dropped, the drawing stops telling the workspace.
     _registration: ListenerHandle,
     popup: RefCell<Option<ViewLayersPopup>>,
+    /// Each view's Layers popup's open branches, kept while the popup is closed so it opens as
+    /// it was left (view_layers_popup; crate::layer_tree).
+    popup_branches: RefCell<BTreeMap<ViewId, BTreeSet<String>>>,
 }
 
 /// A recorded zoom's refusal: the probe stops at the zoom.
@@ -2619,6 +2622,7 @@ impl ViewWorkspace {
             notified,
             _registration: registration,
             popup: RefCell::new(None),
+            popup_branches: RefCell::new(BTreeMap::new()),
         });
         let workspace = Self { shared };
         {
@@ -3757,6 +3761,25 @@ impl ViewWorkspace {
         let popup = ViewLayersPopup::new(self, document, reference, id, anchor);
         *self.shared.popup.borrow_mut() = Some(popup);
         true
+    }
+
+    /// The branches view `id`'s Layers popup had open when it was last drawn: none for a view
+    /// whose popup has not been opened.
+    pub fn layer_branches(&self, id: ViewId) -> BTreeSet<String> {
+        self.shared
+            .popup_branches
+            .borrow()
+            .get(&id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Keeps `branches` as view `id`'s Layers popup's open branches.
+    pub fn keep_layer_branches(&self, id: ViewId, branches: &BTreeSet<String>) {
+        self.shared
+            .popup_branches
+            .borrow_mut()
+            .insert(id, branches.clone());
     }
 
     /// `f` with the open Layers popup and this workspace; None when none is open.

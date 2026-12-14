@@ -352,19 +352,39 @@ toolchain_check() {
         crates_check
         return 0
     fi
-    # The two network reads side by side (about 40 s one after the other).
-    local msys crates
+    # The two network reads side by side (about 40 s one after the other), each
+    # given TOOLCHAIN_CHECK_SECONDS. Polled rather than `wait`ed for: after the
+    # MSYS2 runtime update of 2026-12-14 a bare `wait` here never returned,
+    # every job it waited for long gone, and the build sat at this line twice.
+    # A read that does not answer in time is said and stopped; the build goes on.
+    local msys crates msys_pid crates_pid waited=0
     msys="$(mktemp)"
     crates="$(mktemp)"
     msys2_check > "$msys" 2>&1 &
+    msys_pid=$!
     crates_check > "$crates" 2>&1 &
-    wait
+    crates_pid=$!
+    while { kill -0 "$msys_pid" 2> /dev/null || kill -0 "$crates_pid" 2> /dev/null; } &&
+        [ "$waited" -lt "$TOOLCHAIN_CHECK_SECONDS" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    for job in "$msys_pid" "$crates_pid"; do
+        if kill -0 "$job" 2> /dev/null; then
+            kill "$job" 2> /dev/null
+            echo "== toolchain check: a read did not answer in ${TOOLCHAIN_CHECK_SECONDS} s: stopped, not checked"
+        fi
+    done
     cat "$msys"
     rustup_check
     cat "$crates"
     rm -f "$msys" "$crates"
     return 0
 }
+
+# How long the toolchain check waits for its network reads: four times the
+# 40 s the two take one after the other.
+TOOLCHAIN_CHECK_SECONDS=180
 
 # The MSYS2 packages Katana builds with (docs/building.md, "The packages"; the
 # release job's pacboy line): listed by name when a newer build exists. The

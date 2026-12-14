@@ -949,6 +949,25 @@ mod leader_scope {
     }
 
     #[test]
+    fn a_column_of_notes_set_against_its_tips_order_is_uncrossed_and_the_tips_stay() {
+        let mut s = Session::default();
+        // Six tips up a line 4 m apart and their notes in a column 40 m off in the reverse
+        // order: every line runs through (20, 10), each crossing the other five.
+        let mut ids = Vec::new();
+        for k in 0..6 {
+            let (tip, end) = (4.0 * f64::from(k), 4.0 * f64::from(5 - k));
+            s.run(&format!("LEADER 0,{tip} 40,{end} text=N{k}"));
+            ids.push(s.last());
+        }
+        let reply = s.run("LEADER SPREAD DRAWING");
+        assert!(reply.contains("overlapping=0"), "{reply}");
+        assert!(reply.contains("crossing=0"), "{reply}");
+        for (k, &id) in ids.iter().enumerate() {
+            assert_eq!(s.leader(id).vertices[0], pt(0.0, 4.0 * k as f64), "the tip of N{k} stays");
+        }
+    }
+
+    #[test]
     fn spread_uncrosses_two_leaders_whose_lines_cross_and_keeps_their_tips() {
         let mut s = Session::default();
         // Each leader's note is over the other's tip: their lines cross at (50, 50).

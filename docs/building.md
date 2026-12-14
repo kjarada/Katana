@@ -100,7 +100,11 @@ install (the partial upgrade "The packages" warns of); Katana's packages are
 named and the rest counted; rustup's toolchain (`rustup check`); in WSL the
 prefix against its pins (`setup_linux_toolchain.py --check`); and the crates
 `cargo update --dry-run` would take, with any newer major release named. The
-MSYS2 and crate reads run side by side, about 20 s. The check changes nothing
+MSYS2 and crate reads run side by side, about 20 s, each given three minutes:
+the check polls them rather than waiting on bash's `wait`, which after the
+MSYS2 runtime update of 2026-12-14 never returned and left two builds sitting
+at `== toolchain check` with nothing running; a read that does not answer in
+time is stopped and said (`a read did not answer in 180 s`). The check changes nothing
 and never fails a build, so a build offline still builds. `update` applies:
 `pacman -Syu --noconfirm` and `rustup update` (in WSL, the prefix's install),
 the build, then `katana_cli -c HELP`, so an update whose DLLs do not fit

@@ -152,7 +152,23 @@ fn press_button(ui: &Ui, taken: Option<&Taken>, name: &str, response: &mut Respo
 
 /// QPushButton (and QToolButton): `text` on it.
 pub fn button(ui: &mut Ui, name: &str, text: &str) -> Response {
-    button_as(ui, name, text, egui::Button::new(text))
+    let look = match button_icon_image(ui, text) {
+        Some(image) => egui::Button::image_and_text(image, text),
+        None => egui::Button::new(text),
+    };
+    button_as(ui, name, text, look)
+}
+
+/// The side of a button's icon.
+const BUTTON_ICON: f32 = 16.0;
+
+/// The icon a button whose words are `text` goes with (shell::glyphs::button_icon), as an image
+/// a button can hold: None for a button of no known verb or subject, or with no icon painter (a
+/// test's context), which is then drawn as words alone, as it always was.
+fn button_icon_image(ui: &Ui, text: &str) -> Option<egui::Image<'static>> {
+    let icon = crate::shell::glyphs::button_icon(text)?;
+    let texture = crate::icons::texture(ui.ctx(), icon, BUTTON_ICON, crate::icons::IconMode::Normal)?;
+    Some(egui::Image::new((texture.id(), egui::Vec2::splat(BUTTON_ICON))))
 }
 
 /// A dialog's primary action (Run, Import, Compute): `button` drawn in the accent with the text
@@ -164,7 +180,18 @@ pub fn button(ui: &mut Ui, name: &str, text: &str) -> Response {
 /// nothing invites the click (Volumes' Measure and Utilities' Run beside a status saying there was
 /// nothing to run, the third look audit's A). A press of it is refused as disabled.
 pub fn primary(ui: &mut Ui, name: &str, text: &str) -> Response {
-    let look = primary_look(text, ui.is_enabled());
+    let enabled = ui.is_enabled();
+    let look = match (enabled, button_icon_image(ui, text)) {
+        // The icon on the accent beside the title, as any button's is beside its words.
+        (true, Some(image)) => egui::Button::image_and_text(
+            image,
+            egui::RichText::new(text).color(crate::theme::palette::accent_text().to_egui()),
+        )
+        .fill(crate::theme::palette::accent().to_egui())
+        .stroke(egui::Stroke::NONE),
+        (false, Some(image)) => egui::Button::image_and_text(image, text),
+        (_, None) => primary_look(text, enabled),
+    };
     button_as(ui, name, text, look)
 }
 
@@ -1592,15 +1619,20 @@ pub fn rows(
 /// One tab of a strip: its title, the text colour and an accent bar under it when it is in front,
 /// the secondary text colour when it is not, the raised colour under the pointer. A tab is a
 /// title, not a button: the strip reads as one row of places, with the one in front marked.
-fn tab(ui: &mut Ui, title: &str, in_front: bool, inset: f32) -> Response {
+fn tab(ui: &mut Ui, title: &str, in_front: bool, inset: f32, icon: Option<&str>) -> Response {
     use crate::theme::palette;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui
         .painter()
         .layout_no_wrap(String::from(title), font, egui::Color32::PLACEHOLDER);
     let padding = egui::vec2(inset, 4.0);
+    // The tab's icon before its title (shell::glyphs), where there is a painter for it.
+    let texture = icon.and_then(|icon| {
+        crate::icons::texture(ui.ctx(), icon, TAB_ICON, crate::icons::IconMode::Normal)
+    });
+    let lead = if texture.is_some() { TAB_ICON + TAB_ICON_GAP } else { 0.0 };
     let size = egui::vec2(
-        galley.size().x + 2.0 * padding.x,
+        lead + galley.size().x + 2.0 * padding.x,
         ui.spacing().interact_size.y.max(galley.size().y + 2.0 * padding.y),
     );
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -1621,8 +1653,24 @@ fn tab(ui: &mut Ui, title: &str, in_front: bool, inset: f32) -> Response {
         } else {
             palette::text_muted()
         };
+        if let Some(texture) = &texture {
+            let square = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + padding.x + TAB_ICON / 2.0, rect.center().y),
+                egui::Vec2::splat(TAB_ICON),
+            );
+            // Full in front, faded behind, as the title's ink is.
+            let tint = if in_front {
+                egui::Color32::WHITE
+            } else {
+                egui::Color32::from_white_alpha(150)
+            };
+            egui::Image::new((texture.id(), egui::Vec2::splat(TAB_ICON)))
+                .tint(tint)
+                .paint_at(ui, square);
+        }
+        let painter = ui.painter();
         let at = egui::pos2(
-            rect.left() + padding.x,
+            rect.left() + padding.x + lead,
             rect.center().y - galley.size().y / 2.0,
         );
         painter.galley_with_override_text_color(at, galley, ink.to_egui());
@@ -1639,6 +1687,10 @@ fn tab(ui: &mut Ui, title: &str, in_front: bool, inset: f32) -> Response {
     }
     response
 }
+
+/// The side of a tab's icon, and the gap between it and the title.
+const TAB_ICON: f32 = 14.0;
+const TAB_ICON_GAP: f32 = 5.0;
 
 /// QTabWidget's tabs, `current` the one in front: a fill brings the tab whose title is the text
 /// given to the front, a title's '&' not counted (fillField).
@@ -1694,7 +1746,14 @@ fn tabs_with(
                     crate::theme::style::GAP
                 };
                 for (at, title) in titles.iter().enumerate() {
-                    let clicked = tab(ui, &title.replace('&', ""), *current == at, inset).clicked();
+                    // A dialog's tabs show their icons; a dock's title bar has no room for them.
+                    let icon = if ruled {
+                        crate::shell::glyphs::heading_icon(title)
+                    } else {
+                        None
+                    };
+                    let clicked =
+                        tab(ui, &title.replace('&', ""), *current == at, inset, icon).clicked();
                     if clicked && *current != at {
                         *current = at;
                         changed = true;

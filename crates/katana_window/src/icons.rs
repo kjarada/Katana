@@ -157,6 +157,8 @@ pub enum Icon {
     // The compact tool buttons of the Layers and Reference Data panels.
     LayerNew,
     LayerNewChild,
+    LayerExpandAll,
+    LayerCollapseAll,
     Rename,
     ZoomTo,
     // Help
@@ -540,7 +542,7 @@ pub enum Icon {
 
 /// Every value of Icon, in declaration order, for the contact sheet and for the test that every
 /// icon paints something.
-pub const ALL_ICONS: [Icon; 239] = [
+pub const ALL_ICONS: [Icon; 241] = [
     Icon::New,
     Icon::Open,
     Icon::Save,
@@ -596,6 +598,8 @@ pub const ALL_ICONS: [Icon; 239] = [
     Icon::ViewLayersFiltered,
     Icon::LayerNew,
     Icon::LayerNewChild,
+    Icon::LayerExpandAll,
+    Icon::LayerCollapseAll,
     Icon::Rename,
     Icon::ZoomTo,
     Icon::Help,
@@ -846,6 +850,8 @@ impl Icon {
             Self::ViewLayersFiltered => "ViewLayersFiltered",
             Self::LayerNew => "LayerNew",
             Self::LayerNewChild => "LayerNewChild",
+            Self::LayerExpandAll => "LayerExpandAll",
+            Self::LayerCollapseAll => "LayerCollapseAll",
             Self::Rename => "Rename",
             Self::ZoomTo => "ZoomTo",
             Self::Help => "Help",
@@ -1362,6 +1368,8 @@ impl Icon {
             Self::Layers
             | Self::LayerNew
             | Self::LayerNewChild
+            | Self::LayerExpandAll
+            | Self::LayerCollapseAll
             | Self::FormatStyles
             | Self::FormatSymbols
             | Self::FormatSurveyCodes
@@ -2645,6 +2653,21 @@ pub fn paint_icon_weighted(
                 );
                 ink.stroke(&rounded(11.0, 14.5, 10.0, 5.0, 1.0), true, STROKE);
                 ink.plus(18.5, 6.5, 3.5);
+            }
+            Icon::LayerExpandAll => {
+                // A tree: a parent row and two rows beneath it, every branch opened (the arrow
+                // pointing down, as the rows' own do).
+                ink.stroke(&polyline(&[pt(3.0, 5.0), pt(6.5, 9.0), pt(10.0, 5.0)], false), false, STROKE);
+                ink.line(13.0, 6.0, 21.0, 6.0, false, STROKE);
+                ink.line(9.0, 12.5, 21.0, 12.5, true, STROKE);
+                ink.line(9.0, 18.5, 21.0, 18.5, true, STROKE);
+            }
+            Icon::LayerCollapseAll => {
+                // The same tree folded: the parent row alone, its arrow pointing at it.
+                ink.stroke(&polyline(&[pt(4.5, 3.0), pt(8.5, 6.5), pt(4.5, 10.0)], false), false, STROKE);
+                ink.line(13.0, 6.5, 21.0, 6.5, false, STROKE);
+                ink.line(3.0, 13.5, 21.0, 13.5, true, STROKE);
+                ink.line(3.0, 19.0, 21.0, 19.0, true, STROKE);
             }
             Icon::Rename => {
                 // A name field with the text cursor in it.

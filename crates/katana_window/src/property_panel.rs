@@ -858,6 +858,21 @@ pub fn matching_level(document: &Document, text: &str) -> PropertyLevel {
 
 // ---- the tree -----------------------------------------------------------------------------------
 
+/// The side of a heading row's icon, and the room it takes before the row's words.
+const HEADING_ICON: f32 = 14.0;
+const HEADING_ICON_ROOM: f32 = HEADING_ICON + 4.0;
+
+/// The icon a heading row's words go with (General, Geometry, Layer: shell::glyphs), as a texture
+/// to paint: None for a row that is not a heading, a heading of no known subject, or with no icon
+/// painter (a test's context).
+fn heading_icon(ui: &egui::Ui, node: &Node) -> Option<egui::TextureHandle> {
+    if !node.data.heading || node.is_more {
+        return None;
+    }
+    let icon = crate::shell::glyphs::heading_icon(&node.data.label)?;
+    crate::icons::texture(ui.ctx(), icon, HEADING_ICON, crate::icons::IconMode::Normal)
+}
+
 /// One row as the tree holds it: its level read when it is opened and made a page at a time.
 #[derive(Clone, Default)]
 struct Node {
@@ -1508,7 +1523,8 @@ impl PropertyTreePanel {
                     )
                     .size()
                     .x;
-                lead(depth) + text + padding
+                let icon = if heading_icon(ui, node).is_some() { HEADING_ICON_ROOM } else { 0.0 };
+                lead(depth) + icon + text + padding
             })
             .fold(0.0_f32, f32::max);
         let column = widest.min(ui.available_width() * VALUE_COLUMN_SHARE);
@@ -1556,15 +1572,27 @@ impl PropertyTreePanel {
                     });
                     hovered = name.hovered();
                     if ui.is_rect_visible(place) {
+                        // A heading row's icon before its words (shell::glyphs): what the group
+                        // is about, in its discipline's colour.
+                        let mut left = place.left();
+                        if let Some(texture) = heading_icon(ui, node) {
+                            let square = egui::Rect::from_center_size(
+                                egui::pos2(left + HEADING_ICON / 2.0, place.center().y),
+                                egui::Vec2::splat(HEADING_ICON),
+                            );
+                            egui::Image::new((texture.id(), egui::Vec2::splat(HEADING_ICON)))
+                                .paint_at(ui, square);
+                            left += HEADING_ICON_ROOM;
+                        }
                         // Cut short at the label column's end, as the button was.
                         let galley = egui::WidgetText::from(label).into_galley(
                             ui,
                             Some(egui::TextWrapMode::Truncate),
-                            cell,
+                            (cell - (left - place.left())).max(0.0),
                             egui::TextStyle::Button,
                         );
                         ui.painter().galley(
-                            egui::pos2(place.left(), place.center().y - galley.size().y / 2.0),
+                            egui::pos2(left, place.center().y - galley.size().y / 2.0),
                             galley,
                             ui.visuals().text_color(),
                         );

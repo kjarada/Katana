@@ -1245,3 +1245,156 @@ mod window_panels_model {
         }
     }
 }
+
+/// The side columns sized by the seams beside the views (layout::PanelWidths; the owner,
+/// 2026-12-14: "the panels dont resize horizontally"), and the Layers tree's branches opened and
+/// closed by their arrows ("a + button that shows underlying layers"). At the headless 1360 x 860
+/// the columns are 240 wide at 39 and 1081, and what lies between the side toolbars is
+/// 1360 - 2 x 39 = 1282 wide.
+mod column_widths_and_the_layer_tree {
+    use super::*;
+
+    fn centre_of(headless: &Headless, control: &str) -> Pos2 {
+        headless
+            .snapshot()
+            .control_anywhere(control)
+            .unwrap_or_else(|| panic!("{control} is drawn"))
+            .rect
+            .center()
+    }
+
+    // Within a point: a drag reaches the frame through egui's pointer, as the band seam's test
+    // allows it.
+    fn within_a_point(a: Rect, b: Rect) -> bool {
+        (a.min - b.min).abs().max_elem() <= 1.0 && (a.max - b.max).abs().max_elem() <= 1.0
+    }
+
+    fn shows(headless: &Headless, control: &str) -> bool {
+        headless.snapshot().control_anywhere(control).is_some()
+    }
+
+    #[test]
+    fn dragging_the_seam_beside_the_left_column_widens_it_and_the_views_give_up_that_room() {
+        let mut window = MainWindow::new();
+        let mut headless = settled(&mut window);
+        assert!(same(drawn(&headless, "LayersDock"), at(39.0, 143.0, 240.0, 312.0)));
+        let seam = centre_of(&headless, "LeftColumnSeam");
+        drag(&mut window, &mut headless, seam, seam + vec2(60.0, 0.0));
+        assert!((window.ui.docking.panel_widths.left - 300.0).abs() <= 1.0);
+        // Layers and Reference Data 300 wide; the command line, under the views, starts 60 later.
+        assert!(within_a_point(drawn(&headless, "LayersDock"), at(39.0, 143.0, 300.0, 312.0)));
+        assert!((drawn(&headless, "ReferenceDataDock").width() - 300.0).abs() <= 1.0);
+        assert!(within_a_point(drawn(&headless, "CommandLineDock"), at(343.0, 696.0, 734.0, 110.0)));
+    }
+
+    #[test]
+    fn dragging_the_seam_beside_the_right_column_widens_it_leftwards() {
+        let mut window = MainWindow::new();
+        let mut headless = settled(&mut window);
+        let seam = centre_of(&headless, "RightColumnSeam");
+        drag(&mut window, &mut headless, seam, seam - vec2(50.0, 0.0));
+        assert!((window.ui.docking.panel_widths.right - 290.0).abs() <= 1.0);
+        assert!(within_a_point(drawn(&headless, "PropertiesDock"), at(1031.0, 143.0, 290.0, 663.0)));
+        assert!(within_a_point(drawn(&headless, "CommandLineDock"), at(283.0, 696.0, 744.0, 110.0)));
+    }
+
+    #[test]
+    fn a_column_is_no_narrower_than_its_least_and_never_takes_the_views_least_room() {
+        // Asked narrower than 160: 160.
+        assert_eq!(layout::column_widths(1282.0, Some(100.0), Some(240.0)), (160.0, 240.0));
+        // A hidden column takes nothing, and its seam's 4 points are not taken either.
+        assert_eq!(layout::column_widths(1282.0, None, Some(300.0)), (0.0, 300.0));
+        // Asked 2000 and 240 of 1282: both narrowed in proportion above their 160 so that the
+        // views keep 240 and the two seams 4 each - 1282 - 240 - 8 = 1034 for the columns.
+        // (1034 - 320) / (2240 - 320) = 0.371875 of what each asked over 160: 684.25 and 29.75.
+        let (left, right) = layout::column_widths(1282.0, Some(2000.0), Some(240.0));
+        assert!((left - 844.25).abs() < 1e-3, "{left}");
+        assert!((right - 189.75).abs() < 1e-3, "{right}");
+        // A window too small for even the least: each at its least, the views what is left.
+        assert_eq!(layout::column_widths(400.0, Some(300.0), Some(300.0)), (160.0, 160.0));
+        // A width that is not a number is the design's.
+        assert_eq!(layout::PanelWidths::kept(f32::NAN), layout::PANEL_WIDTH);
+    }
+
+    #[test]
+    fn the_columns_widths_are_kept_in_the_layout_and_reset_layout_puts_them_back() {
+        let mut window = MainWindow::new();
+        window.ui.docking.panel_widths = layout::PanelWidths { left: 320.0, right: 200.0 };
+        let text = layout::layout_text(&window);
+        assert!(text.contains("\"panelWidths\":[\"left=320\",\"right=200\"]"), "{text}");
+        let saved = layout::read_layout(&text).expect("read back");
+        assert_eq!(saved.panel_widths, Some(layout::PanelWidths { left: 320.0, right: 200.0 }));
+        let mut other = MainWindow::new();
+        assert!(layout::restore_layout(&mut other, &text));
+        assert_eq!(other.ui.docking.panel_widths, window.ui.docking.panel_widths);
+        // A layout saved before the key: the design's widths.
+        let older = text.replace(",\"panelWidths\":[\"left=320\",\"right=200\"]", "");
+        assert_eq!(layout::read_layout(&older).expect("read").panel_widths, None);
+        assert!(layout::restore_layout(&mut other, &older));
+        assert_eq!(other.ui.docking.panel_widths, layout::PanelWidths::default());
+        window.trigger("viewResetLayout").expect("reset");
+        assert_eq!(window.ui.docking.panel_widths, layout::PanelWidths::default());
+    }
+
+    // A drawing whose layers make a tree: a, a/b, a/b/c, and "a 2" - which in plain name order
+    // sorts between a and a/b.
+    fn with_a_tree() -> MainWindow {
+        let mut window = MainWindow::new();
+        for line in ["LAYER NEW a", "LAYER NEW a/b", "LAYER NEW a/b/c", "LAYER NEW \"a 2\""] {
+            let outcome = window.exec.run_verb_line(line);
+            assert!(outcome.ok, "{line}: {}", outcome.error);
+        }
+        window
+    }
+
+    #[test]
+    fn a_branch_is_closed_until_its_arrow_is_pressed_and_shift_opens_every_branch_beneath() {
+        let mut window = with_a_tree();
+        let mut headless = settled(&mut window);
+        // a's arrow is drawn; a/b's row, and so its arrow, is not until a is opened. A leaf
+        // has none.
+        assert!(shows(&headless, "LayerExpand:a"));
+        assert!(!shows(&headless, "LayerExpand:a/b"));
+        assert!(!shows(&headless, "LayerExpand:a 2"));
+        let arrow = centre_of(&headless, "LayerExpand:a");
+        click_and_settle(&mut window, &mut headless, arrow);
+        assert!(window.ui.panels.layers_open.contains("a"));
+        assert!(shows(&headless, "LayerExpand:a/b"));
+        // a/b's row stands under a's, before "a 2": the tree read by segment.
+        let a_b = centre_of(&headless, "LayerExpand:a/b");
+        assert!(a_b.y > arrow.y && a_b.x > arrow.x, "{a_b:?} under and in from {arrow:?}");
+        // Closed again: a/b's row goes.
+        click_and_settle(&mut window, &mut headless, arrow);
+        assert!(!shows(&headless, "LayerExpand:a/b"));
+        assert!(window.ui.panels.layers_open.is_empty());
+    }
+
+    #[test]
+    fn expand_all_and_collapse_all_open_and_close_every_branch() {
+        let mut window = with_a_tree();
+        let mut headless = settled(&mut window);
+        let expand = centre_of(&headless, "LayerExpandAllButton");
+        click_and_settle(&mut window, &mut headless, expand);
+        let open: Vec<&str> = window.ui.panels.layers_open.iter().map(String::as_str).collect();
+        assert_eq!(open, ["a", "a/b"], "every branch, no leaf");
+        assert!(shows(&headless, "LayerExpand:a/b"));
+        let collapse = centre_of(&headless, "LayerCollapseAllButton");
+        click_and_settle(&mut window, &mut headless, collapse);
+        assert!(window.ui.panels.layers_open.is_empty());
+        assert!(!shows(&headless, "LayerExpand:a/b"));
+    }
+
+    #[test]
+    fn the_current_layer_is_never_hidden_in_a_closed_branch() {
+        let mut window = with_a_tree();
+        window
+            .exec
+            .document
+            .set_current_layer("a/b/c")
+            .expect("made current");
+        let headless = settled(&mut window);
+        let open: Vec<&str> = window.ui.panels.layers_open.iter().map(String::as_str).collect();
+        assert_eq!(open, ["a", "a/b"]);
+        assert!(shows(&headless, "LayerExpand:a/b"));
+    }
+}

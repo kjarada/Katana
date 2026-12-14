@@ -757,6 +757,7 @@ impl MainWindow {
                 ui.docking.panels = super::docking::MenuPanels::default();
                 ui.docking.window_panels = super::docking::WindowPanels::default();
                 ui.docking.docked_before.clear();
+                ui.docking.panel_widths = super::layout::PanelWidths::default();
                 exec.log_message(
                     "The panels and toolbars are back where a new window has them.",
                     false,

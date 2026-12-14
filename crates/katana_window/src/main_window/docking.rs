@@ -1250,6 +1250,8 @@ pub struct DockingState {
     /// one that was not among them has just been maximised, and the window's own floating panels,
     /// menus and toolbars are brought over it (main_window::docking_ui).
     pub views_filling: Vec<katana_cad::view_set::ViewId>,
+    /// The side columns' widths, as the seams beside the views were dragged (layout::PanelWidths).
+    pub panel_widths: super::layout::PanelWidths,
 }
 
 /// A title bar held down (see `DockingState::panel_drag`).
@@ -1297,6 +1299,7 @@ impl Default for DockingState {
             docked_before: Vec::new(),
             pointer: None,
             views_filling: Vec::new(),
+            panel_widths: super::layout::PanelWidths::default(),
         }
     }
 }

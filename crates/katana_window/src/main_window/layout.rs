@@ -116,6 +116,43 @@ pub const SEPARATOR: f32 = 4.0;
 /// Layers' share of the left column, measured on the C++: 295 of the 623 it shares with Reference
 /// Data.
 const LAYERS_SHARE: f32 = 295.0 / 623.0;
+/// The narrowest a side column is dragged to: the Layers panel's four tools and a row's eye,
+/// padlock, mark and a short name still fit (4 x 26 + gaps; 22 + 22 + 10 + 60).
+pub const LEAST_PANEL_WIDTH: f32 = 160.0;
+/// What the views keep between the side columns however wide they are dragged: a plan view's bar
+/// and a drawing a person can still work in.
+pub const LEAST_VIEWS_WIDTH: f32 = 240.0;
+
+/// The side columns' widths, the left (Layers, Reference Data, Surfaces) and the right
+/// (Properties, Vertices, Survey Points): PANEL_WIDTH each until a person drags the seam between a
+/// column and the views (the owner, 2026-12-14: "the panels dont resize horizontally"). Kept in
+/// the layout ("panelWidths").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelWidths {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Default for PanelWidths {
+    fn default() -> Self {
+        Self {
+            left: PANEL_WIDTH,
+            right: PANEL_WIDTH,
+        }
+    }
+}
+
+impl PanelWidths {
+    /// A width asked for a column, as it is kept: no narrower than LEAST_PANEL_WIDTH; a width that
+    /// is not a number is the design's.
+    pub fn kept(width: f32) -> f32 {
+        if width.is_finite() {
+            width.max(LEAST_PANEL_WIDTH)
+        } else {
+            PANEL_WIDTH
+        }
+    }
+}
 
 /// Which panels are shown, and which of the left column's lower tab group is in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,13 +318,51 @@ pub struct Geometry {
 }
 
 /// The window's parts in `screen`: the panels `docks` shows, the toolbars' `lines`, and the
-/// torn-off menus' bands of `bands` breadth (by `Side::index`, None for a side with none).
+/// torn-off menus' bands of `bands` breadth (by `Side::index`, None for a side with none), the
+/// side columns at the design's width.
 pub fn geometry(
     screen: Rect,
     docks: &Docks,
     right_extra: bool,
     lines: &BarLines,
     bands: [Option<f32>; 4],
+) -> Geometry {
+    geometry_with(screen, docks, right_extra, lines, bands, PanelWidths::default())
+}
+
+/// The widths the side columns are drawn at in `room` (what lies between the side toolbars):
+/// `left` and `right` as asked, for the columns that are shown (Some), each no narrower than
+/// LEAST_PANEL_WIDTH; when together they would leave the views less than LEAST_VIEWS_WIDTH, both
+/// are narrowed in proportion until they do not, or are at their least.
+pub fn column_widths(room: f32, left: Option<f32>, right: Option<f32>) -> (f32, f32) {
+    let left = left.map_or(0.0, PanelWidths::kept);
+    let right = right.map_or(0.0, PanelWidths::kept);
+    let columns = usize::from(left > 0.0) + usize::from(right > 0.0);
+    let spare = room - LEAST_VIEWS_WIDTH - SEPARATOR * columns as f32;
+    let asked = left + right;
+    if asked <= spare || asked <= 0.0 {
+        return (left, right);
+    }
+    let least = LEAST_PANEL_WIDTH * columns as f32;
+    let share = ((spare - least) / (asked - least)).clamp(0.0, 1.0);
+    let narrowed = |width: f32| {
+        if width > 0.0 {
+            LEAST_PANEL_WIDTH + (width - LEAST_PANEL_WIDTH) * share
+        } else {
+            0.0
+        }
+    };
+    (narrowed(left), narrowed(right))
+}
+
+/// geometry, with the side columns `widths` wide (column_widths keeps the views their room).
+pub fn geometry_with(
+    screen: Rect,
+    docks: &Docks,
+    right_extra: bool,
+    lines: &BarLines,
+    bands: [Option<f32>; 4],
+    widths: PanelWidths,
 ) -> Geometry {
     let left = screen.min.x;
     let top = screen.min.y;
@@ -347,12 +422,19 @@ pub fn geometry(
     let height = middle_bottom - middle_top;
     // The left column: Layers over the lower tab group, or one of them alone.
     let lower = docks.lower_left().is_some();
-    let (layers, lower_left) = if docks.layers || lower {
+    let has_left = docks.layers || lower;
+    let has_right = docks.properties || right_extra;
+    let (left_width, right_width) = column_widths(
+        inner_right - inner_left,
+        has_left.then_some(widths.left),
+        has_right.then_some(widths.right),
+    );
+    let (layers, lower_left) = if has_left {
         let column = Rect::from_min_max(
             Pos2::new(inner_left, middle_top),
-            Pos2::new(inner_left + PANEL_WIDTH, middle_bottom),
+            Pos2::new(inner_left + left_width, middle_bottom),
         );
-        inner_left += PANEL_WIDTH + SEPARATOR;
+        inner_left += left_width + SEPARATOR;
         match (docks.layers, lower) {
             (true, true) => {
                 let layers_height = ((height - SEPARATOR) * LAYERS_SHARE).round();
@@ -371,12 +453,12 @@ pub fn geometry(
     } else {
         (None, None)
     };
-    let properties = if docks.properties || right_extra {
+    let properties = if has_right {
         let column = Rect::from_min_max(
-            Pos2::new(inner_right - PANEL_WIDTH, middle_top),
+            Pos2::new(inner_right - right_width, middle_top),
             Pos2::new(inner_right, middle_bottom),
         );
-        inner_right -= PANEL_WIDTH + SEPARATOR;
+        inner_right -= right_width + SEPARATOR;
         Some(column)
     } else {
         None
@@ -521,7 +603,9 @@ pub fn bar_breadth(icon_size: i32) -> f32 {
 /// "windowPanels" is a key added to version 3, not a version 4: a build that does not know it
 /// reads the rest and docks the panels, and a layout without it is read as all docked, so neither
 /// build refuses the other's layout. A new version would have had every older build refuse the
-/// whole layout (`restore_layout`) for the sake of where one panel floats.
+/// whole layout (`restore_layout`) for the sake of where one panel floats. "panelWidths"
+/// (`left=<points>`, `right=<points>`: the side columns as dragged) was added to version 3 the
+/// same way, on 2026-12-14.
 fn layout_json(window: &MainWindow, version: i64, rows: &BTreeMap<String, usize>) -> String {
     let docks = &window.ui.docks;
     let window_panels = &window.ui.docking.window_panels;
@@ -590,9 +674,14 @@ fn layout_json(window: &MainWindow, version: i64, rows: &BTreeMap<String, usize>
                 })
                 .collect(),
         );
+        let widths = window.ui.docking.panel_widths;
+        let widths = quoted(vec![
+            format!("left={}", widths.left.round() as i32),
+            format!("right={}", widths.right.round() as i32),
+        ]);
         text.push_str(&format!(
             ",\"bars\":[{bars}],\"menuPanels\":[{menus}],\"menuBands\":[{bands}],\
-             \"windowPanels\":[{floating}]"
+             \"windowPanels\":[{floating}],\"panelWidths\":[{widths}]"
         ));
     }
     text.push('}');
@@ -661,6 +750,9 @@ pub struct SavedLayout {
     /// The window's own panels that float, and where (version 3, since 2026-11-21); empty for a
     /// layout saved before, whose panels are all docked.
     pub window_panels: Vec<(String, Rect)>,
+    /// The side columns' widths (version 3, since 2026-12-14); None for a layout saved before,
+    /// whose columns are the design's.
+    pub panel_widths: Option<PanelWidths>,
 }
 
 /// Reads a layout `layout_json` wrote.
@@ -740,6 +832,22 @@ pub fn read_layout(text: &str) -> Option<SavedLayout> {
             PanelPlace::Docked(_) => None,
         })
         .collect();
+    // Each side as it was saved, the design's for one it does not name or a width that is not a
+    // whole number.
+    let widths = pairs("panelWidths");
+    let panel_widths = (!widths.is_empty()).then(|| {
+        let width = |side: &str| {
+            widths
+                .iter()
+                .find(|(name, _)| name == side)
+                .and_then(|(_, width)| width.parse::<i32>().ok())
+                .map_or(PANEL_WIDTH, |width| PanelWidths::kept(width as f32))
+        };
+        PanelWidths {
+            left: width("left"),
+            right: width("right"),
+        }
+    });
     Some(SavedLayout {
         version,
         docks,
@@ -749,6 +857,7 @@ pub fn read_layout(text: &str) -> Option<SavedLayout> {
         menu_panels,
         menu_bands,
         window_panels,
+        panel_widths,
     })
 }
 
@@ -797,6 +906,7 @@ pub fn restore_layout(window: &mut MainWindow, text: &str) -> bool {
     for (dock, rect) in saved.window_panels {
         window_panels.float(&dock, rect);
     }
+    window.ui.docking.panel_widths = saved.panel_widths.unwrap_or_default();
     true
 }
 

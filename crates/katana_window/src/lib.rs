@@ -114,6 +114,8 @@ pub mod drive {
 pub mod shell {
     // F0
     pub mod dialog;
+    // The icons a dialog's headings, tabs and buttons go with, by their words.
+    pub mod glyphs;
     pub mod workbench;
 
     pub use dialog::{
@@ -510,6 +512,9 @@ pub mod sheet_editor;
 pub mod start_dialog;
 pub mod view_layers_popup;
 pub mod view_workspace;
+// The layer tree's branches, arrows and guide lines, shared by the Layers panel and a view's
+// Layers popup.
+pub mod layer_tree;
 // SH2: pub mod sheet_editor;
 // K: the main window - its executor (the dispatcher) and its UI state, its rows, its frame and
 // layout - and its IFC lines.

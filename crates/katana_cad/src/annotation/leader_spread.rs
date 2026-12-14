@@ -523,6 +523,58 @@ pub fn spread_notes(
     room: SpreadRoom,
 ) -> SpreadCount {
     let obstacles = obstacles_of(model, scale, measure, context, room);
+    let place = Placing {
+        model,
+        scale,
+        measure,
+        context,
+        room,
+        obstacles: &obstacles,
+    };
+    let started: Vec<Vec<Point2>> = leaders.iter().map(|leader| leader.vertices.clone()).collect();
+    let mut count = spread_once(&place, leaders, fixed);
+    // Spread again from where the last spread left them while that is better, at most
+    // SPREAD_RUNS in all: a pass in order from better places finds places one from the first
+    // places did not (2026-12-14: on the field file's services a second spread took the
+    // crossings left from 8 to 4). Every run is the same code, so the result is as
+    // deterministic as one.
+    for _ in 1..SPREAD_RUNS {
+        let mut again = leaders.to_vec();
+        let next = spread_once(&place, &mut again, fixed);
+        if outcome(&next) >= outcome(&count) {
+            break;
+        }
+        leaders.clone_from_slice(&again);
+        count = next;
+    }
+    count.moved = leaders
+        .iter()
+        .zip(&started)
+        .filter(|(leader, before)| leader.vertices != **before)
+        .count();
+    count
+}
+
+/// How many spreads a spread makes at most (spread_notes): each after the first goes on only
+/// while the last lowered what was left.
+const SPREAD_RUNS: usize = 3;
+
+/// What a spread left, worst first, for comparing two: overlapping notes, those on another's note,
+/// crossing lines, notes on linework.
+fn outcome(count: &SpreadCount) -> (usize, usize, usize, usize) {
+    (count.overlapping, count.on_notes, count.crossing, count.on_linework)
+}
+
+/// One spread of `leaders` against the `fixed` leaders and the drawing, as `place` measures them.
+fn spread_once(place: &Placing<'_>, leaders: &mut [LeaderGeometry], fixed: &[EntityId]) -> SpreadCount {
+    let (model, scale, measure, context, room, obstacles) = (
+        place.model,
+        place.scale,
+        place.measure,
+        place.context,
+        place.room,
+        place.obstacles,
+    );
     let mut placed: Vec<Placed> = fixed
         .iter()
         .filter_map(
@@ -536,20 +588,12 @@ pub fn spread_notes(
         .collect();
     let first = placed.len();
     let started: Vec<Vec<Point2>> = leaders.iter().map(|leader| leader.vertices.clone()).collect();
-    let place = Placing {
-        model,
-        scale,
-        measure,
-        context,
-        room,
-        obstacles: &obstacles,
-    };
     // In order, each against those placed before it.
     for leader in leaders.iter_mut() {
         let here = placed_of(model, leader, scale, measure, context, room);
         if leader.vertices.len() < 2
             || here.notes.is_empty()
-            || conflicts(&here, &placed, &obstacles).clear()
+            || conflicts(&here, &placed, obstacles).clear()
         {
             placed.push(here);
             continue;
@@ -566,59 +610,28 @@ pub fn spread_notes(
     // it, which the first pass could not see - again, against all the others:
     // two passes, so a leader moved here is seen by those after it.
     for _ in 0..2 {
-        place_again(leaders, &mut placed, first, &place);
+        place_again(leaders, &mut placed, first, place);
     }
-    // Then two leaders whose lines still cross, or one of which runs over the
-    // other's arrowhead, trade note places. For two straight lines that
-    // cross, the two lines from each tip to the other's note are together
-    // shorter (the triangle inequality at the crossing); a trade is kept only
-    // when the pair then meets less, tier by tier, and SWAP_ROUNDS bounds
-    // the rest. A ring search cannot find this in a cluster, where
-    // every place clear of one line crosses another.
-    for _ in 0..SWAP_ROUNDS {
-        let mut traded = false;
-        for i in 0..leaders.len() {
-            for j in i + 1..leaders.len() {
-                let (a, b) = (first + i, first + j);
-                if leaders[i].vertices.len() != 2
-                    || leaders[j].vertices.len() != 2
-                    || placed[a].notes.is_empty()
-                    || placed[b].notes.is_empty()
-                    || !boxes_meet(&placed[a].extent, &placed[b].extent)
-                    || !(lines_cross(&placed[a].line, &placed[b].line)
-                        || passes_tip(&placed[a].line, &placed[b].line, placed[b].tip_room)
-                        || passes_tip(&placed[b].line, &placed[a].line, placed[a].tip_room))
-                {
-                    continue;
-                }
-                let before = pair_weight(&placed, a, b, &obstacles);
-                let mut ours = leaders[i].clone();
-                let mut theirs = leaders[j].clone();
-                std::mem::swap(&mut ours.vertices[1], &mut theirs.vertices[1]);
-                let old_a = std::mem::replace(
-                    &mut placed[a],
-                    placed_of(model, &ours, scale, measure, context, room),
-                );
-                let old_b = std::mem::replace(
-                    &mut placed[b],
-                    placed_of(model, &theirs, scale, measure, context, room),
-                );
-                if pair_weight(&placed, a, b, &obstacles) < before {
-                    leaders[i] = ours;
-                    leaders[j] = theirs;
-                    traded = true;
-                } else {
-                    placed[a] = old_a;
-                    placed[b] = old_b;
-                }
-            }
-        }
-        if !traded {
+    // Then, in rounds, the crossings that are left worked at: crossing pairs
+    // trade note places (trade_pairs), each knot of crossing leaders has its
+    // notes dealt out in its tips' order (order_columns), and each leader not
+    // clear is searched for again (place_again) - each step kept only where
+    // it meets less. A round frees places the next can use, so the rounds go
+    // on while one lowers what the leaders meet in all, at most
+    // IMPROVE_ROUNDS (2026-12-14: one round left 8 of the field file's 34
+    // service notes crossing, which a second spread took to 4).
+    let all: Vec<usize> = (first..first + leaders.len()).collect();
+    let mut weight = weight_of(&placed, &all, obstacles);
+    for _ in 0..IMPROVE_ROUNDS {
+        place.trade_pairs(leaders, &mut placed, first);
+        place.order_columns(leaders, &mut placed, first);
+        place_again(leaders, &mut placed, first, place);
+        let now = weight_of(&placed, &all, obstacles);
+        if now >= weight {
             break;
         }
+        weight = now;
     }
-    // A trade frees places a leader could not take before it.
-    place_again(leaders, &mut placed, first, &place);
     // What came of it, each leader measured against every other as they lie.
     let mut count = SpreadCount {
         count: leaders.len(),
@@ -633,7 +646,7 @@ pub fn spread_notes(
             continue;
         }
         let others = all_but(&mut placed, at);
-        let met = conflicts(&others.1, &others.0, &obstacles);
+        let met = conflicts(&others.1, &others.0, obstacles);
         others.restore(&mut placed, at);
         if !met.apart() {
             count.overlapping += 1;
@@ -695,12 +708,18 @@ fn place_again(
 /// nothing.
 const SWAP_ROUNDS: usize = 4;
 
-/// What the leaders at `a` and `b` meet, each of every other placed leader
-/// (the other of the pair among them) and of the drawing, summed tier by
-/// tier, linework counted: the weight a trade of their places is judged by.
-fn pair_weight(placed: &[Placed], a: usize, b: usize, obstacles: &Obstacles) -> [usize; 4] {
+/// How many rounds of trades, knots put in order and leaders placed again a
+/// spread makes at most: each goes on only while the last lowered what the
+/// leaders meet, so a bound for a drawing that keeps finding a little.
+const IMPROVE_ROUNDS: usize = 4;
+
+/// What the leaders at `members` meet, each of every other placed leader (the
+/// other members among them) and of the drawing, summed tier by tier,
+/// linework counted: the weight a trade or a reordering of their places is
+/// judged by.
+fn weight_of(placed: &[Placed], members: &[usize], obstacles: &Obstacles) -> [usize; 4] {
     let mut weight = [0; 4];
-    for at in [a, b] {
+    for &at in members {
         let others = placed
             .iter()
             .enumerate()
@@ -744,6 +763,17 @@ impl Placing<'_> {
     /// least: what it meets, the place and the leader drawn there. None for a
     /// leader with fewer than two vertices.
     fn best(&self, leader: &LeaderGeometry, placed: &[Placed]) -> Option<(Meeting, Point2, Placed)> {
+        self.best_skipping(leader, placed, None)
+    }
+
+    /// best, against every one of `placed` but the one at `skip`: the leader's own place in
+    /// the slice, when it is searched for again where it lies.
+    fn best_skipping(
+        &self,
+        leader: &LeaderGeometry,
+        placed: &[Placed],
+        skip: Option<usize>,
+    ) -> Option<(Meeting, Point2, Placed)> {
         let vertices = leader.vertices.len();
         if vertices < 2 {
             return None;
@@ -787,7 +817,12 @@ impl Placing<'_> {
                     self.context,
                     self.room,
                 );
-                let met = conflicts(&shape, placed, self.obstacles);
+                let others = placed
+                    .iter()
+                    .enumerate()
+                    .filter(|&(at, _)| Some(at) != skip)
+                    .map(|(_, other)| other);
+                let met = conflicts(&shape, others, self.obstacles);
                 if best.as_ref().is_none_or(|(least, _, _)| met < *least) {
                     best = Some((met, moved, shape));
                 }
@@ -861,6 +896,165 @@ impl Placing<'_> {
             }
         }
         Some(best)
+    }
+
+    /// Two leaders whose lines still cross, or one of which runs over the
+    /// other's arrowhead, trade note places. For two straight lines that
+    /// cross, the two lines from each tip to the other's note are together
+    /// shorter (the triangle inequality at the crossing); a trade is kept only
+    /// when the pair then meets less, tier by tier, and SWAP_ROUNDS bounds the
+    /// rest. A ring search cannot find this in a cluster, where every place
+    /// clear of one line crosses another.
+    fn trade_pairs(&self, leaders: &mut [LeaderGeometry], placed: &mut [Placed], first: usize) {
+        for _ in 0..SWAP_ROUNDS {
+            let mut traded = false;
+            for i in 0..leaders.len() {
+                for j in i + 1..leaders.len() {
+                    let (a, b) = (first + i, first + j);
+                    if leaders[i].vertices.len() != 2
+                        || leaders[j].vertices.len() != 2
+                        || placed[a].notes.is_empty()
+                        || placed[b].notes.is_empty()
+                        || !boxes_meet(&placed[a].extent, &placed[b].extent)
+                        || !(lines_cross(&placed[a].line, &placed[b].line)
+                            || passes_tip(&placed[a].line, &placed[b].line, placed[b].tip_room)
+                            || passes_tip(&placed[b].line, &placed[a].line, placed[a].tip_room))
+                    {
+                        continue;
+                    }
+                    let before = weight_of(placed, &[a, b], self.obstacles);
+                    let mut ours = leaders[i].clone();
+                    let mut theirs = leaders[j].clone();
+                    std::mem::swap(&mut ours.vertices[1], &mut theirs.vertices[1]);
+                    let old_a = std::mem::replace(
+                        &mut placed[a],
+                        placed_of(self.model, &ours, self.scale, self.measure, self.context, self.room),
+                    );
+                    let old_b = std::mem::replace(
+                        &mut placed[b],
+                        placed_of(self.model, &theirs, self.scale, self.measure, self.context, self.room),
+                    );
+                    if weight_of(placed, &[a, b], self.obstacles) < before {
+                        leaders[i] = ours;
+                        leaders[j] = theirs;
+                        traded = true;
+                    } else {
+                        placed[a] = old_a;
+                        placed[b] = old_b;
+                    }
+                }
+            }
+            if !traded {
+                break;
+            }
+        }
+    }
+
+    /// Each knot of straight leaders whose lines still cross one another (the
+    /// leaders from `first` in `placed`, joined by crossing) has the notes on
+    /// each side of their tips - right of them on the sheet, or left - dealt
+    /// out again in their tips' order up the sheet: the highest tip takes the
+    /// highest note place, and so on, as a draftsman stacks a junction's notes
+    /// beside it so that no two lines cross. The places are the knot's own, so
+    /// no note goes anywhere a note was not; the new order is kept only when the
+    /// knot then meets less, tier by tier. Pairs traded one at a time could not
+    /// reach it where three or more lines cross at one place (2026-12-09: the
+    /// field file's junction kept 8 crossings).
+    fn order_columns(&self, leaders: &mut [LeaderGeometry], placed: &mut [Placed], first: usize) {
+        let (c, s) = (self.room.horizontal.cos(), self.room.horizontal.sin());
+        // Along the sheet's horizontal, and up the sheet.
+        let sheet = |p: Point2| (p.x * c + p.y * s, -p.x * s + p.y * c);
+        let n = leaders.len();
+        let straight =
+            |i: usize| leaders[i].vertices.len() == 2 && !placed[first + i].notes.is_empty();
+        // The knots: leaders joined by a crossing, each found through its root.
+        let mut root: Vec<usize> = (0..n).collect();
+        fn find(root: &mut [usize], mut i: usize) -> usize {
+            while root[i] != i {
+                root[i] = root[root[i]];
+                i = root[i];
+            }
+            i
+        }
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (&placed[first + i], &placed[first + j]);
+                if straight(i)
+                    && straight(j)
+                    && boxes_meet(&a.extent, &b.extent)
+                    && (lines_cross(&a.line, &b.line)
+                        || passes_tip(&a.line, &b.line, b.tip_room)
+                        || passes_tip(&b.line, &a.line, a.tip_room))
+                {
+                    let (x, y) = (find(&mut root, i), find(&mut root, j));
+                    root[x] = y;
+                }
+            }
+        }
+        let mut knots: std::collections::BTreeMap<(usize, bool), Vec<usize>> =
+            std::collections::BTreeMap::new();
+        let roots: Vec<usize> = (0..n).map(|i| find(&mut root, i)).collect();
+        for (i, leader) in leaders.iter().enumerate() {
+            // A leader that crosses none is in no knot.
+            if roots.iter().filter(|&&knot| knot == roots[i]).count() < 2 {
+                continue;
+            }
+            let (tip, end) = (sheet(leader.vertices[0]), sheet(leader.vertices[1]));
+            knots.entry((roots[i], end.0 >= tip.0)).or_default().push(i);
+        }
+        for members in knots.into_values().filter(|members| members.len() > 1) {
+            let mut by_tip = members.clone();
+            by_tip.sort_by(|&a, &b| {
+                sheet(leaders[b].vertices[0]).1.total_cmp(&sheet(leaders[a].vertices[0]).1)
+            });
+            let mut ends: Vec<Point2> = members.iter().map(|&i| leaders[i].vertices[1]).collect();
+            ends.sort_by(|a, b| sheet(*b).1.total_cmp(&sheet(*a).1));
+            if by_tip.iter().zip(&ends).all(|(&i, end)| leaders[i].vertices[1] == *end) {
+                continue;
+            }
+            let at: Vec<usize> = members.iter().map(|&i| first + i).collect();
+            let before = weight_of(placed, &at, self.obstacles);
+            let mut kept: Vec<(usize, LeaderGeometry, Placed)> = Vec::new();
+            for (&i, &end) in by_tip.iter().zip(&ends) {
+                let mut moved = leaders[i].clone();
+                moved.vertices[1] = end;
+                let shape = placed_of(
+                    self.model,
+                    &moved,
+                    self.scale,
+                    self.measure,
+                    self.context,
+                    self.room,
+                );
+                let old = std::mem::replace(&mut placed[first + i], shape);
+                kept.push((i, std::mem::replace(&mut leaders[i], moved), old));
+            }
+            // Each, dealt its new place, searched again round it where it is not clear: a line
+            // the new order sends through another's note finds the place beside it, before the
+            // knot is judged.
+            for &i in &by_tip {
+                let others = placed
+                    .iter()
+                    .enumerate()
+                    .filter(|&(index, _)| index != first + i)
+                    .map(|(_, other)| other);
+                if conflicts(&placed[first + i], others, self.obstacles).clear() {
+                    continue;
+                }
+                if let Some((_, end, shape)) =
+                    self.best_skipping(&leaders[i], placed, Some(first + i))
+                {
+                    leaders[i].vertices[1] = end;
+                    placed[first + i] = shape;
+                }
+            }
+            if weight_of(placed, &at, self.obstacles) >= before {
+                for (i, leader, shape) in kept {
+                    leaders[i] = leader;
+                    placed[first + i] = shape;
+                }
+            }
+        }
     }
 }
 

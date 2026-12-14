@@ -477,6 +477,66 @@ with its code in the tooltip: the words "On", "Lock" and "Colour" and a
 "#FFD54F" in every row took so much of a 300 px panel that the layer names
 were cut to three letters.
 
+**The Layers panel is a tree that opens and closes** (2026-12-14, the
+owner: "i dont like how its not showing the tree structure ... a + button
+that shows underlying layers"). A layer with layers beneath it has an
+arrow before its eye - a filled triangle pointing at its name while the
+branch is closed, pointing down while it is open (the disclosure mark of a
+file tree, in place of a "+", which reads as "add" beside New Layer's) -
+and a click opens or closes it; with Shift, every branch beneath too. Every
+branch starts closed, so a drawing of fifty survey layers shows its few top
+layers; the panel's tools gain **Expand All** and **Collapse All**
+(`LayerExpandAllButton`, `LayerCollapseAllButton`, icons `LayerExpandAll`
+and `LayerCollapseAll`). A closed branch's count is what is on it and every
+layer beneath, so what it hides is still counted. The current layer is
+never hidden: when a layer becomes current, the branches over it open, once
+(a person may close them again), and a layer made by New Layer or New Child
+Layer opens the branches over it. The rows are walked by path segment, not
+by name: in name order "design 2" sorts between "design" and
+"design/surface", and its row stood among design's. Each arrow is a named
+control, `LayerExpand:<path>`, so `--press` and the tests reach it
+(`main_window::panel_floating`'s `column_widths_and_the_layer_tree`). What
+is open is the session's (`Panels::layers_open`), not the drawing's or the
+layout's. A layer under a path segment that is no layer itself hangs from
+the nearest layer over it, its row reading the rest of its path (`b/c`):
+under a segment with no row it had no arrow to open (`layer_tree::tree_place`).
+
+**Guide lines join each layer to its parent**, in both trees: 1 point
+lines in the disabled text's grey (#5f636b; the border's #3a3c42 was all but
+lost on the panel's ground) down the middle of each arrow's slot, an elbow
+("├" while a sibling follows, "└" for the last) into each row's arrow or a
+leaf's empty slot, and a line down from an open branch's arrow to its first
+row. They are worked out from the depths of the rows drawn
+(`layer_tree::guides`: for each row, which columns go on past it), so a
+closed branch's rows draw none and leave no line hanging.
+
+**A view's Layers popup** (the Layers button on a view's bar) has the same
+tree: the same arrows (`ViewLayersExpand:<path>`), the same guide lines,
+and Expand All and Collapse All at the right of its filter
+(`ViewLayersExpandAll`, `ViewLayersCollapseAll`). Its branches start
+closed and are kept for the view while the popup is closed, so it opens as
+it was left (`ViewWorkspace::layer_branches`); a filter typed shows what it
+matches whatever is closed. The shared parts are one module,
+`crates/katana_window/src/layer_tree.rs`, so the two trees cannot drift.
+Format > Layers keeps its table of full paths, whose rows a script selects
+by path.
+
+**The side columns are as wide as a person drags them** (2026-12-14, the
+owner: "the panels dont resize horizontally like the layers panel"). The
+4 point seam between a side column and the views - beside Layers and
+Reference Data at the left, beside Properties at the right - is a drag
+handle (`LeftColumnSeam`, `RightColumnSeam`, with a press reaching three
+points either side of it, and lit in the accent under the pointer), and
+the column takes the width the drag leaves it, the views and the command
+line giving up the room (`layout::PanelWidths`, `layout::geometry_with`). A
+column is never narrower than 160 points (the Layers panel's six tools and
+a row's arrow, eye, padlock, mark and a short name), and the two never
+leave the views less than 240: asked for more, both are narrowed in
+proportion above their least (`layout::column_widths`). The widths are kept
+in the saved layout (`"panelWidths":["left=300","right=240"]`, a key added
+to version 3 as `windowPanels` was, read as the design's 240 when absent),
+and View > Reset Window Layout puts them back to 240.
+
 Layer visibility, locking and colour are edited in the layer panel or the
 Layers dialog (Format > Layers..., Ctrl+L); each edit is a command, so it
 participates in undo. Choosing the CURRENT layer is
@@ -2214,6 +2274,39 @@ Done since, in round 11 (2026-11-21), the last item's four parts:
   at every width, where the right one followed the phase of the 5 point
   period.
 
+### Every heading, tab and button carries its icon (2026-12-14)
+
+The owner, of the Leaders dialog and Make Utility Plan Set: "very boring with
+only text ... add icons in all panels to make it easier for the user to
+understand the panel, maybe add colors too". Every section heading of a
+dialog or panel (`shell::dialog::section`), every tab of a dialog's tab strip
+(`drive::controls::tabs`), every button drawn by `controls::button` or
+`controls::primary`, and the Properties panel's heading rows (General,
+Geometry, Layer) now show an icon before their words, in its discipline's
+colour (the section below) - so the colour says which part of the work a
+group belongs to, and the picture what it is about. Which icon is read from
+the words themselves, by one ordered catalogue (`shell::glyphs`): a
+heading's subject ("Plans" a plan, "Title block" a sheet, "Apply to" the
+selection, "Only those that match" the filter, "Keep the notes apart" the
+leaders arranged), a button's verb first (Close, Preview, Delete, Import,
+Save) and then its subject, a button that only does the work (Run, Make,
+Apply) taking its subject's icon ("Make Plan Set" the plan set's) before the
+generic one. The particular comes before the general ("plan set" before
+"plan"), a word is matched where a word starts ("plan" in "plans", not in
+"explanation"), and words of no clear subject get no icon rather than a wrong
+one; `section_icon` names one where the words would mislead. So every
+dialog has its icons at once, and a new one without a line of its own.
+
+A dock's title-bar tabs (Reference Data and Surfaces sharing one bar) keep
+their words only: two titles fill a 240 point bar. The Properties panel's Style
+row keeps "Apply" as words in its 56 points beside the choice. Where there is
+no icon painter (the tests' contexts) every heading, tab and button is drawn as
+it was, so the window's measured layouts in the tests are unchanged.
+
+Rejected: an icon argument on each of the some 280 headings, tabs and buttons,
+which every new dialog would have to remember; and an icon beside every form
+row's label, which would put a picture by every field and make a form harder
+to read, not easier.
 ### The icons' colours: discipline and function (2026-11-19)
 
 The owner, on 2026-11-19: "make the icons colorful based on their discipline

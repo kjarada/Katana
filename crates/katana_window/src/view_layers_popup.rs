@@ -10,7 +10,8 @@
 //! same way. The boxes are then read back from the view, so a refused line leaves each where the
 //! view really is. What a view hides is how the person is LOOKING at the drawing, like its zoom;
 //! the Layers panel, which edits the document, is where a layer is switched off in every view.
-//! Its rows are drawn as the Layers panel's are: an eye that is lit while the view shows the row
+//! Its rows are drawn as the Layers panel's are: a branch's arrow that opens and closes it, the
+//! guide lines of the tree (crate::layer_tree), an eye that is lit while the view shows the row
 //! and faint while it hides it, the name the rest of the row.
 //!
 //! The tree is the document's layer tree, derived from the '/'-separated names (layer_path); a
@@ -53,9 +54,6 @@ use crate::view_workspace::ViewWorkspace;
 /// The width of what the popup holds, in points: its note wraps at it and its rows fill it. (Its
 /// least width once; the note took the room egui lends an area and held the popup wider.)
 pub const MINIMUM_WIDTH: f32 = 300.0;
-
-/// How far a row is stepped in for each level of the tree, as the Layers panel steps its rows.
-const DEPTH_STEP: f32 = 14.0;
 
 /// The VIEWS line that does `action` - HIDE, SHOW or ISOLATE - to `layers` in view `view`: what a
 /// click in the popup runs. A name with a blank is quoted (command_word), and a name no line can
@@ -194,6 +192,10 @@ enum Asked {
     HideOthers,
     Ghosts,
     Close,
+    /// A branch's arrow: the branch, open or closed, and with Shift every branch beneath it too.
+    Branch(String, bool, bool),
+    ExpandAll,
+    CollapseAll,
 }
 
 /// A view's Layers popup (see the module comment).
@@ -210,6 +212,10 @@ pub struct ViewLayersPopup {
     /// Where it hangs from: the bottom right of the view's Layers button, right-aligned under it.
     anchor: Pos2,
     asked: Vec<Asked>,
+    /// The tree's open branches (crate::layer_tree): every branch closed until its arrow is
+    /// clicked, as the Layers panel's are, and kept by the workspace for the view while the popup
+    /// is closed. A filter typed shows what it matches whatever is closed.
+    branches: BTreeSet<String>,
 }
 
 impl ViewLayersPopup {
@@ -233,6 +239,7 @@ impl ViewLayersPopup {
             ghosts: true,
             anchor,
             asked: Vec::new(),
+            branches: workspace.layer_branches(view),
         };
         popup.rebuild(workspace, document, reference);
         popup
@@ -283,6 +290,58 @@ impl ViewLayersPopup {
         self.current = path
             .filter(|path| self.layers.iter().any(|row| row.path == *path))
             .map(String::from);
+    }
+
+    /// The tree's open branches.
+    pub fn open_branches(&self) -> &BTreeSet<String> {
+        &self.branches
+    }
+
+    /// Whether `path`'s row has rows beneath it: whether it is a branch, with an arrow.
+    pub fn is_branch(&self, path: &str) -> bool {
+        self.layers
+            .iter()
+            .position(|row| row.path == path)
+            .and_then(|at| Some((self.layers[at].depth, self.layers.get(at + 1)?.depth)))
+            .is_some_and(|(depth, next)| next > depth)
+    }
+
+    /// Whether `row` is drawn: not left out by the filter, and - while no filter is typed - in no
+    /// closed branch.
+    pub fn row_shown(&self, row: &LayerRow) -> bool {
+        !row.filtered_out
+            && (!self.filter.trim().is_empty()
+                || crate::layer_tree::branches_open(&self.branches, &row.path))
+    }
+
+    /// The branch `path` opened or closed - with `whole`, every branch beneath it too - and
+    /// kept for the view.
+    pub fn set_branch_open(&mut self, workspace: &ViewWorkspace, path: &str, open: bool, whole: bool) {
+        let branches: Vec<String> = self
+            .layers
+            .iter()
+            .filter(|row| {
+                (row.path == path || (whole && is_layer_under(&row.path, path)))
+                    && self.is_branch(&row.path)
+            })
+            .map(|row| row.path.clone())
+            .collect();
+        crate::layer_tree::set_open(&mut self.branches, branches, open);
+        workspace.keep_layer_branches(self.view, &self.branches);
+    }
+
+    /// Every branch opened (`open`) or closed, and kept for the view.
+    pub fn set_all_open(&mut self, workspace: &ViewWorkspace, open: bool) {
+        self.branches = if open {
+            self.layers
+                .iter()
+                .filter(|row| self.is_branch(&row.path))
+                .map(|row| row.path.clone())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        workspace.keep_layer_branches(self.view, &self.branches);
     }
 
     /// Isolate and Hide Others are offered only for a selected layer that is not greyed.
@@ -626,6 +685,9 @@ impl ViewLayersPopup {
                 }
                 Asked::Ghosts => self.click_ghosts(workspace, host),
                 Asked::Close => self.close(),
+                Asked::Branch(path, open, whole) => self.set_branch_open(workspace, &path, open, whole),
+                Asked::ExpandAll => self.set_all_open(workspace, true),
+                Asked::CollapseAll => self.set_all_open(workspace, false),
             }
         }
     }
@@ -649,23 +711,40 @@ impl ViewLayersPopup {
         );
         ui.add_space(style::GROUP_GAP - style::GAP);
         let mut filter = self.filter.clone();
-        if controls::line_with(
-            ui,
-            "ViewLayersFilter",
-            &mut filter,
-            controls::LineOptions {
-                placeholder: "Filter layers",
-                width: Some(ui.available_width()),
-                ..controls::LineOptions::default()
-            },
-        )
-        .changed()
-        {
-            self.set_filter(&filter);
-        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = style::GAP / 2.0;
+            // The filter, and the Layers panel's Expand All and Collapse All at its right.
+            let tools = 2.0 * (style::CONTROL_HEIGHT + style::GAP / 2.0);
+            if controls::line_with(
+                ui,
+                "ViewLayersFilter",
+                &mut filter,
+                controls::LineOptions {
+                    placeholder: "Filter layers",
+                    width: Some(ui.available_width() - tools),
+                    ..controls::LineOptions::default()
+                },
+            )
+            .changed()
+            {
+                self.set_filter(&filter);
+            }
+            for (name, icon, label, tip, asked) in [
+                ("ViewLayersExpandAll", "LayerExpandAll", "Expand All", "Open every branch of the tree.", Asked::ExpandAll),
+                ("ViewLayersCollapseAll", "LayerCollapseAll", "Collapse All", "Close every branch: only the top layers shown.", Asked::CollapseAll),
+            ] {
+                if crate::main_window::panels::panel_tool(ui, name, icon, label, tip).clicked() {
+                    self.asked.push(asked);
+                }
+            }
+        });
 
         // Tall enough to show every layer up to eighteen rows, never under eight, so the popup
         // does not jump in size between a small drawing and a large one.
+        let shown: Vec<&LayerRow> = self.layers.iter().filter(|row| self.row_shown(row)).collect();
+        let depths: Vec<usize> = shown.iter().map(|row| row.depth).collect();
+        let guides = crate::layer_tree::guides(&depths);
+        let is_branch: Vec<bool> = shown.iter().map(|row| self.is_branch(&row.path)).collect();
         let rows = self.layers.len().clamp(8, 18) as f32;
         let tree = egui::ScrollArea::vertical()
             .id_salt("ViewLayersTreeScroll")
@@ -677,9 +756,27 @@ impl ViewLayersPopup {
                 // is the row's switch and the name the rest of the row.
                 ui.spacing_mut().interact_size.y = LIST_ROW;
                 ui.spacing_mut().item_spacing = Vec2::new(style::GAP / 2.0, 0.0);
-                for row in self.layers.iter().filter(|row| !row.filtered_out) {
-                    ui.horizontal(|ui| {
-                        ui.add_space(row.depth as f32 * DEPTH_STEP);
+                for (at, row) in shown.iter().enumerate() {
+                    let children_shown = depths.get(at + 1).is_some_and(|&next| next > row.depth);
+                    let branch = is_branch[at];
+                    let drawn = ui.horizontal(|ui| {
+                        ui.add_space(row.depth as f32 * crate::layer_tree::BRANCH_INDENT);
+                        // The branch's arrow, as the Layers panel's; a leaf keeps its slot.
+                        let slot = if branch {
+                            let open = self.branches.contains(&row.path);
+                            let arrow = crate::layer_tree::branch_arrow(
+                                ui,
+                                &format!("ViewLayersExpand:{}", row.path),
+                                open,
+                            );
+                            if arrow.clicked() {
+                                let whole = ui.input(|input| input.modifiers.shift);
+                                self.asked.push(Asked::Branch(row.path.clone(), !open, whole));
+                            }
+                            arrow.rect
+                        } else {
+                            crate::layer_tree::leaf_slot(ui)
+                        };
                         let tip = if row.checked {
                             "Shown in this view: click to hide it here"
                         } else {
@@ -717,16 +814,22 @@ impl ViewLayersPopup {
                         if label.on_hover_text(row.tip.as_str()).clicked() {
                             self.asked.push(Asked::Current(row.path.clone()));
                         }
+                        slot
                     });
+                    // The guide lines, in the indent the row left for them.
+                    crate::layer_tree::paint_guides(
+                        ui,
+                        drawn.inner,
+                        drawn.response.rect.y_range(),
+                        &guides[at],
+                        branch,
+                        children_shown,
+                    );
                 }
             });
         let mut record = ControlRecord::new("ViewLayersTree", ControlKind::Rows);
-        record.items = self
-            .layers
-            .iter()
-            .filter(|row| !row.filtered_out)
-            .map(|row| row.path.clone())
-            .collect();
+        // The rows drawn: a closed branch's are not.
+        record.items = shown.iter().map(|row| row.path.clone()).collect();
         record.value = self.current.clone().unwrap_or_default();
         let tree = ui.interact(
             tree.inner_rect,

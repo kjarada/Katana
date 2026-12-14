@@ -325,4 +325,40 @@ mod layers_popup {
         assert_eq!(w.ran().last().cloned(), Some(format!("VIEWS SHOW {plan} ALL")));
         assert!(w.state(plan).hidden_references.is_empty());
     }
+
+    #[test]
+    fn the_popups_branches_open_and_close_as_the_panels_and_stay_so_for_the_view() {
+        let mut w = Site::new();
+        w.add_layers(&["design/road", "design/surface/tin1", "survey"]);
+        let shown = |popup: &ViewLayersPopup, path: &str| {
+            let row = popup.item_for(path).unwrap_or_else(|| panic!("{path} has a row"));
+            popup.row_shown(row)
+        };
+        with_popup(&mut w, |popup, views, _| {
+            // design and design/surface are branches; a top layer is drawn, what is under a
+            // closed branch is not.
+            assert!(popup.is_branch("design") && popup.is_branch("design/surface"));
+            assert!(!popup.is_branch("design/road") && !popup.is_branch("survey"));
+            assert!(shown(popup, "design") && shown(popup, "survey"));
+            assert!(!shown(popup, "design/road"));
+            // Open, design's rows are drawn but not design/surface's; with Shift, all of them.
+            popup.set_branch_open(views, "design", true, false);
+            assert!(shown(popup, "design/road") && !shown(popup, "design/surface/tin1"));
+            popup.set_branch_open(views, "design", true, true);
+            assert!(shown(popup, "design/surface/tin1"));
+            // A filter shows what it matches whatever is closed.
+            popup.set_all_open(views, false);
+            assert!(!shown(popup, "design/surface/tin1"));
+            popup.set_filter("tin");
+            assert!(shown(popup, "design/surface/tin1"));
+            popup.set_filter("");
+            popup.set_branch_open(views, "design", true, false);
+            popup.close();
+        });
+        // Opened again, it is as it was left.
+        with_popup(&mut w, |popup, _, _| {
+            let open: Vec<&str> = popup.open_branches().iter().map(String::as_str).collect();
+            assert_eq!(open, ["design"]);
+        });
+    }
 }

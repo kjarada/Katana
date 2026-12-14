@@ -603,16 +603,17 @@ set: a framed note reads as a paragraph;
 `leader_draw::a_boxed_note_left_of_its_tip_sets_its_lines_flush_left_in_the_same_place`);
 an open note keeps MLEADER's setting, which the leader tool's own case
 holds. **On a sheet's plan a note is kept whole**: a leader whose tip is in
-a north-up plan and whose note runs past the plan's edge is drawn with its
+a plan and whose note runs past the plan's edge is drawn with its
 note moved in, a paper millimetre clear, its tip where it was
 (`plan_painter`'s `note_kept_inside`, `PlanPaintOptions::notes_inside`). The
 drawing's leader is not changed - each sheet draws its own - so the same
 note can stand differently on two sheets that both show its tip. Rejected:
 placing the notes once per sheet as entities, which would duplicate every
-note on the overlap between tiles. A turned plan is not adjusted (its
-visible box is the turned rectangle's bounds, not its edges), and a note
-wider than the plan is left as it is; a moved note is not kept off the
-others again. A circle callout is
+note on the overlap between tiles. The shift is worked in the sheet's own
+axes - its horizontal and the square to it - so a plan turned to follow a
+road keeps its notes inside its rectangle as a north-up one does (it was
+north-up only until 2026-12-14). A note wider or taller than the plan is
+left as it is; a moved note is not kept off the others again. A circle callout is
 the smallest circle clearing its note. `BALLOON` is a circled leader whose
 number counts on from the highest balloon in the drawing (or `n=`;
 `katana_cad::annotation::leader_edit::next_balloon_number`, which the Balloon tool numbers by too). The
@@ -1105,7 +1106,22 @@ tier (`pair_weight`; at most
 `SWAP_ROUNDS` rounds, stopping at one that trades nothing), and then one
 more pass places again what a trade freed room for (`place_again`). In a cluster
 every place on the ring clear of one line crosses another, and only a trade
-uncrosses them. The counts are made from the final places. `crossing=`, last on the record so a
+uncrosses them. The trades, the knots below and a search again of each
+leader not clear are made in rounds (`IMPROVE_ROUNDS`), going on while a
+round lowers what the leaders meet in all; and the whole spread is made again
+from where it left the notes while that leaves less overlapping, crossing or
+on linework (`SPREAD_RUNS`, three at most): a pass in order from better places
+finds places one from the first places did not, and on the field file's
+services a second spread had taken the crossings left from 8 to 4
+(2026-12-14). Last, **each knot of crossing leaders has its notes dealt
+out in its tips' order** (`Placing::order_columns`, 2026-12-14): the
+straight leaders joined by crossing, taken a side at a time - notes right of
+their tips on the sheet, and notes left - have the side's note places given
+again, the highest tip the highest place, as a draftsman stacks a
+junction's notes so that no two lines cross. The places are the knot's own,
+and the new order is kept only when the knot then meets less, tier by tier.
+Trades of one pair at a time could not reach it where three or more lines
+cross at one place (`leader_scope::a_column_of_notes_set_against_its_tips_order_is_uncrossed_and_the_tips_stay`). The counts are made from the final places. `crossing=`, last on the record so a
 reader matching the earlier keys still matches, counts the leaders whose
 line still crosses another's or runs past an arrow; 0 on two leaders laid
 across each other (`leader_scope::spread_uncrosses_two_leaders_whose_lines_cross_and_keeps_their_tips`).
@@ -1813,9 +1829,9 @@ it skipped dimensions, and so does the archive exporter.
   services (34 boxed notes at 1:500) the passes, the trades and the slides
   took `crossing=` from 14 to 8, all in the junction where some fifteen
   services meet, and the drainage's from 3 to 0 (2026-12-09). They are
-  counted, not named in `still=`; ordering each side's notes in a column
-  by their tips' order along the corridor, as a draftsman stacks them, would
-  clear the rest and is not done.
+  counted, not named in `still=`. The knots' ordering (2026-12-14) is
+  for the crossings that remain; a note can still cross where its tip's
+  only clear places are on the far side of another's line.
 * **Feet.** A model unit is taken to be a metre (`katana_entity::annotation::annotation_model_size`); a
   drawing in feet would need the conversion to read the project's linear
   unit.

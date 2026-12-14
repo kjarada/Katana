@@ -3338,27 +3338,42 @@ impl<'p> PlanPainter<'p> {
     /// the tip moved by the least shift that brings the note in, a paper millimetre clear of the
     /// edge. A sheet's plan clips what it draws, and a note cut by the frame cannot be read
     /// (2026-12-09: the plan set's notes were placed once in the drawing, not per sheet); the
-    /// leader in the drawing is not changed, only how this view draws it. None when nothing
-    /// moves: the note is inside, the tip is not in the view, the view is turned (its visible box
-    /// is then the turned rectangle's bounds, not its edges) or the note is wider than the view.
+    /// leader in the drawing is not changed, only how this view draws it. Worked in the sheet's
+    /// own axes - its horizontal and the square to it (sheet_horizontal) - so a plan turned to
+    /// follow a road keeps its notes inside its rectangle as a north-up one does. None when
+    /// nothing moves: the note is inside, the tip is not in the view, or the note is wider or
+    /// taller than the view.
     fn note_kept_inside(&self, leader: &LeaderGeometry, drawn: &Drawing) -> Option<LeaderGeometry> {
-        if !self.options.notes_inside || self.frame.rotation != 0.0 {
+        if !self.options.notes_inside {
             return None;
         }
         let tip = *leader.vertices.first()?;
-        let view = self.visible;
-        if !view.contains(tip) || leader.vertices.len() < 2 {
+        if leader.vertices.len() < 2 {
             return None;
         }
-        let mut note = Box2::default();
-        for corner in drawn.text_boxes.iter().chain(&drawn.outlines).flatten() {
-            note.expand(*corner);
-        }
-        if note.empty() {
+        let horizontal = self.frame.sheet_horizontal();
+        let (along, up) = (
+            Point2::new(horizontal.cos(), horizontal.sin()),
+            Point2::new(-horizontal.sin(), horizontal.cos()),
+        );
+        let on = |p: Point2| (p.x * along.x + p.y * along.y, p.x * up.x + p.y * up.y);
+        // The view's rectangle and the note's box, each as ranges along the two axes.
+        let range = |points: &mut dyn Iterator<Item = Point2>| -> Option<[f64; 4]> {
+            let mut range: Option<[f64; 4]> = None;
+            for point in points {
+                let (a, b) = on(point);
+                let r = range.get_or_insert([a, a, b, b]);
+                *r = [r[0].min(a), r[1].max(a), r[2].min(b), r[3].max(b)];
+            }
+            range
+        };
+        let view = range(&mut viewport_corners(self.frame).into_iter())?;
+        let note = range(&mut drawn.text_boxes.iter().chain(&drawn.outlines).flatten().copied())?;
+        let (tip_a, tip_b) = on(tip);
+        if !(view[0]..=view[1]).contains(&tip_a) || !(view[2]..=view[3]).contains(&tip_b) {
             return None;
         }
         let clear = annotation_model_size(1.0, self.options.annotation_scale);
-        let inside = view.inflated(-clear);
         let shift = |low: f64, high: f64, min: f64, max: f64| -> Option<f64> {
             if high - low > max - min {
                 None
@@ -3370,11 +3385,12 @@ impl<'p> PlanPainter<'p> {
                 Some(0.0)
             }
         };
-        let dx = shift(note.min.x, note.max.x, inside.min.x, inside.max.x)?;
-        let dy = shift(note.min.y, note.max.y, inside.min.y, inside.max.y)?;
-        if dx == 0.0 && dy == 0.0 {
+        let da = shift(note[0], note[1], view[0] + clear, view[1] - clear)?;
+        let db = shift(note[2], note[3], view[2] + clear, view[3] - clear)?;
+        if da == 0.0 && db == 0.0 {
             return None;
         }
+        let (dx, dy) = (da * along.x + db * up.x, da * along.y + db * up.y);
         let mut moved = leader.clone();
         for vertex in moved.vertices.iter_mut().skip(1) {
             *vertex = Point2::new(vertex.x + dx, vertex.y + dy);
