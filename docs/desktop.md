@@ -2292,9 +2292,25 @@ leaders arranged), a button's verb first (Close, Preview, Delete, Import,
 Save) and then its subject, a button that only does the work (Run, Make,
 Apply) taking its subject's icon ("Make Plan Set" the plan set's) before the
 generic one. The particular comes before the general ("plan set" before
-"plan"), a word is matched where a word starts ("plan" in "plans", not in
-"explanation"), and words of no clear subject get no icon rather than a wrong
-one; `section_icon` names one where the words would mislead. So every
+"plan"), a word is matched as a word - where a word starts, with only an ending
+after it ("plan" in "plans", "label" in "labelling"), or any for a stem written
+with `*` ("utilit*") - so "log" is not found in "logo", nor "tin" in "tint";
+and words of no clear subject get no icon rather than a wrong one;
+`section_icon` names one where the words would mislead.
+
+**Every dialog probed** (2026-12-14, the owner: "probe all dialogs and create
+more icons"): every heading, tab title and button text in the window's source
+- 71 headings, 31 tabs, 157 buttons - read through the catalogue. 29 headings,
+8 tabs and 28 buttons had no icon, and some had a wrong one ("Logo" took the
+command log's, "Update Rule" the software update's, "Run Line" a polyline).
+Sixteen icons were drawn for what the set had none for: `Table`, `ArrowUp`,
+`ArrowDown`, `Refresh`, `Search`, `Tick` (OK, Set, Use), `Picture` (a logo),
+`Units`, `Suggest`, `Skip`, `Current` (Make Current), `Statistics`, `Steps`
+(steps, arguments), `Boundary` (regions, "only what lies within") - General
+- and `Revisions` and `SignOff` for the title block's pages - Plotting. With
+the rules widened to them (survey adjustment, pavement courses, drape, legal
+descriptions, SQL statements, placement, units), every button and tab has an
+icon, and every heading but two with no subject ("Second", "Use"). So every
 dialog has its icons at once, and a new one without a line of its own.
 
 A dock's title-bar tabs (Reference Data and Surfaces sharing one bar) keep

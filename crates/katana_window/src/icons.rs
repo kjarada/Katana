@@ -159,6 +159,22 @@ pub enum Icon {
     LayerNewChild,
     LayerExpandAll,
     LayerCollapseAll,
+    Table,
+    ArrowUp,
+    ArrowDown,
+    Refresh,
+    Search,
+    Tick,
+    Picture,
+    Units,
+    Suggest,
+    Skip,
+    Current,
+    Statistics,
+    Steps,
+    Boundary,
+    Revisions,
+    SignOff,
     Rename,
     ZoomTo,
     // Help
@@ -542,7 +558,7 @@ pub enum Icon {
 
 /// Every value of Icon, in declaration order, for the contact sheet and for the test that every
 /// icon paints something.
-pub const ALL_ICONS: [Icon; 241] = [
+pub const ALL_ICONS: [Icon; 257] = [
     Icon::New,
     Icon::Open,
     Icon::Save,
@@ -600,6 +616,22 @@ pub const ALL_ICONS: [Icon; 241] = [
     Icon::LayerNewChild,
     Icon::LayerExpandAll,
     Icon::LayerCollapseAll,
+    Icon::Table,
+    Icon::ArrowUp,
+    Icon::ArrowDown,
+    Icon::Refresh,
+    Icon::Search,
+    Icon::Tick,
+    Icon::Picture,
+    Icon::Units,
+    Icon::Suggest,
+    Icon::Skip,
+    Icon::Current,
+    Icon::Statistics,
+    Icon::Steps,
+    Icon::Boundary,
+    Icon::Revisions,
+    Icon::SignOff,
     Icon::Rename,
     Icon::ZoomTo,
     Icon::Help,
@@ -852,6 +884,22 @@ impl Icon {
             Self::LayerNewChild => "LayerNewChild",
             Self::LayerExpandAll => "LayerExpandAll",
             Self::LayerCollapseAll => "LayerCollapseAll",
+            Self::Table => "Table",
+            Self::ArrowUp => "ArrowUp",
+            Self::ArrowDown => "ArrowDown",
+            Self::Refresh => "Refresh",
+            Self::Search => "Search",
+            Self::Tick => "Tick",
+            Self::Picture => "Picture",
+            Self::Units => "Units",
+            Self::Suggest => "Suggest",
+            Self::Skip => "Skip",
+            Self::Current => "Current",
+            Self::Statistics => "Statistics",
+            Self::Steps => "Steps",
+            Self::Boundary => "Boundary",
+            Self::Revisions => "Revisions",
+            Self::SignOff => "SignOff",
             Self::Rename => "Rename",
             Self::ZoomTo => "ZoomTo",
             Self::Help => "Help",
@@ -1226,6 +1274,20 @@ impl Icon {
             | Self::ViewportLayout
             | Self::ViewKind
             | Self::StandardViews
+            | Self::Table
+            | Self::ArrowUp
+            | Self::ArrowDown
+            | Self::Refresh
+            | Self::Search
+            | Self::Tick
+            | Self::Picture
+            | Self::Units
+            | Self::Suggest
+            | Self::Skip
+            | Self::Current
+            | Self::Statistics
+            | Self::Steps
+            | Self::Boundary
             | Self::PaperScale => Discipline::General,
             // Draw and Modify, and the drafting aids beside them: the grid and the snaps.
             Self::Point
@@ -1362,6 +1424,8 @@ impl Icon {
             | Self::PlotSheets
             | Self::ExportImage
             | Self::SheetCopy
+            | Self::Revisions
+            | Self::SignOff
             | Self::SheetArrange => Discipline::Plotting,
             // Format and customisation: layers, styles, symbols, codes, the annotation styles (the
             // Format menu's), Purge and Global Modify (the customisation workbench's).
@@ -2668,6 +2732,113 @@ pub fn paint_icon_weighted(
                 ink.line(13.0, 6.5, 21.0, 6.5, false, STROKE);
                 ink.line(3.0, 13.5, 21.0, 13.5, true, STROKE);
                 ink.line(3.0, 19.0, 21.0, 19.0, true, STROKE);
+            }
+            // ---- the dialogs' words (shell::glyphs; 2026-12-14)
+            Icon::Table => {
+                // A table: its frame, the header rule bright, a row rule and a column rule.
+                ink.stroke(&rounded(3.0, 4.0, 18.0, 16.0, 1.5), false, STROKE);
+                ink.line(3.0, 9.0, 21.0, 9.0, true, STROKE);
+                ink.line(3.0, 14.5, 21.0, 14.5, false, STROKE);
+                ink.line(10.0, 4.0, 10.0, 20.0, false, STROKE);
+            }
+            Icon::ArrowUp => {
+                ink.line(12.0, 19.0, 12.0, 5.0, true, STROKE);
+                ink.stroke(&polyline(&[pt(6.5, 10.5), pt(12.0, 5.0), pt(17.5, 10.5)], false), true, STROKE);
+                ink.line(6.0, 20.5, 18.0, 20.5, false, STROKE);
+            }
+            Icon::ArrowDown => {
+                ink.line(12.0, 5.0, 12.0, 19.0, true, STROKE);
+                ink.stroke(&polyline(&[pt(6.5, 13.5), pt(12.0, 19.0), pt(17.5, 13.5)], false), true, STROKE);
+                ink.line(6.0, 3.5, 18.0, 3.5, false, STROKE);
+            }
+            Icon::Refresh => {
+                // Most of a circle, its open end an arrowhead: read again.
+                let points: Vec<PointF> = (0..=14)
+                    .map(|k| {
+                        let angle = (-40.0 + 270.0 * f64::from(k) / 14.0).to_radians();
+                        pt(12.0 + 7.0 * angle.cos(), 12.0 - 7.0 * angle.sin())
+                    })
+                    .collect();
+                ink.stroke(&polyline(&points, false), true, STROKE);
+                let end = points[0];
+                ink.stroke(
+                    &polyline(&[pt(end.x - 4.5, end.y - 0.5), end, pt(end.x + 0.5, end.y - 4.5)], false),
+                    true,
+                    STROKE,
+                );
+            }
+            Icon::Search => {
+                ink.stroke(&circle(10.5, 10.5, 6.0), false, STROKE);
+                ink.line(15.0, 15.0, 20.5, 20.5, true, STROKE);
+            }
+            Icon::Tick => {
+                ink.stroke(&polyline(&[pt(4.5, 12.5), pt(9.5, 17.5), pt(19.5, 6.5)], false), true, STROKE);
+            }
+            Icon::Picture => {
+                // A picture - a logo, an image: its frame, hills and the sun.
+                ink.stroke(&rounded(3.0, 5.0, 18.0, 14.0, 1.5), false, STROKE);
+                ink.stroke(
+                    &polyline(&[pt(5.0, 17.0), pt(10.0, 11.0), pt(13.5, 15.0), pt(15.5, 13.0), pt(19.0, 17.0)], false),
+                    true,
+                    STROKE,
+                );
+                ink.dot(16.0, 9.0, 1.6, true);
+            }
+            Icon::Units => {
+                // A rule with its graduations: units and measures.
+                ink.stroke(&rectangle(3.0, 8.0, 18.0, 8.0), false, STROKE);
+                for (k, x) in [6.0, 9.0, 12.0, 15.0, 18.0].into_iter().enumerate() {
+                    let down = if k % 2 == 0 { 12.5 } else { 10.5 };
+                    ink.line(x, 8.0, x, down, k % 2 == 0, STROKE);
+                }
+            }
+            Icon::Suggest => {
+                // A light bulb: an idea offered.
+                ink.stroke(&circle(12.0, 10.0, 6.0), true, STROKE);
+                ink.line(9.5, 18.0, 14.5, 18.0, false, STROKE);
+                ink.line(10.5, 21.0, 13.5, 21.0, false, STROKE);
+            }
+            Icon::Skip => {
+                ink.stroke(&polyline(&[pt(5.0, 6.0), pt(14.0, 12.0), pt(5.0, 18.0)], true), true, STROKE);
+                ink.line(18.0, 6.0, 18.0, 18.0, false, STROKE);
+            }
+            Icon::Current => {
+                // A target: the one in use.
+                ink.stroke(&circle(12.0, 12.0, 7.5), false, STROKE);
+                ink.dot(12.0, 12.0, 3.0, true);
+            }
+            Icon::Statistics => {
+                ink.line(6.0, 19.0, 6.0, 13.0, true, STROKE);
+                ink.line(12.0, 19.0, 12.0, 6.0, true, STROKE);
+                ink.line(18.0, 19.0, 18.0, 10.0, true, STROKE);
+                ink.line(3.0, 21.0, 21.0, 21.0, false, STROKE);
+            }
+            Icon::Steps => {
+                // A numbered list: steps, a command's arguments, one after another.
+                for (y, end) in [(6.0, 20.0), (12.0, 20.0), (18.0, 15.0)] {
+                    ink.dot(5.0, y, 1.6, true);
+                    ink.line(9.0, y, end, y, false, STROKE);
+                }
+            }
+            Icon::Boundary => {
+                // A region's boundary, dashed, a vertex of it held.
+                let outline = [pt(4.0, 8.0), pt(13.0, 4.0), pt(20.0, 10.0), pt(17.0, 20.0), pt(6.0, 18.0)];
+                ink.dashed(&polyline(&outline, true), true);
+                ink.node(4.0, 8.0, false);
+            }
+            Icon::Revisions => {
+                // The revision triangle (a delta) with its mark.
+                ink.stroke(&polyline(&[pt(12.0, 4.0), pt(20.5, 19.0), pt(3.5, 19.0)], true), false, STROKE);
+                ink.line(9.5, 15.0, 14.5, 15.0, true, STROKE);
+            }
+            Icon::SignOff => {
+                // A signature over its line.
+                let mut signature = start(4.0, 15.0);
+                signature.cubic_to(pt(6.0, 7.0), pt(9.0, 7.0), pt(9.5, 13.0));
+                signature.cubic_to(pt(10.0, 17.0), pt(13.0, 9.0), pt(15.0, 11.0));
+                signature.cubic_to(pt(16.5, 12.5), pt(18.0, 14.0), pt(20.0, 12.0));
+                ink.stroke(&signature, true, STROKE);
+                ink.line(3.0, 19.5, 21.0, 19.5, false, STROKE);
             }
             Icon::Rename => {
                 // A name field with the text cursor in it.

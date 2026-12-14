@@ -20,7 +20,10 @@
 //! and an icon in every form row's label, which would put a picture beside every field and make a
 //! form harder to read, not easier.
 
-/// A rule: any of `words` in the text (whole words or the start of one, case aside) gives `icon`.
+/// A rule: any of `words` in the text (case aside) gives `icon`. A word is found where a word
+/// starts and ends - with one of ENDINGS after it ("plan" in "plans", "label" in "labelling"), or
+/// any ending for a stem written with a `*` ("utilit*" in "utilities") - so "log" is not found in
+/// "logo", nor "tin" in "tint".
 struct Rule {
     words: &'static [&'static str],
     icon: &'static str,
@@ -30,119 +33,173 @@ const fn rule(words: &'static [&'static str], icon: &'static str) -> Rule {
     Rule { words, icon }
 }
 
+/// What may follow a rule's word for the text still to be that word: a plural, a tense, a
+/// doubled consonant's -ing.
+const ENDINGS: &[&str] = &[
+    "", "s", "es", "d", "ed", "n", "ing", "ting", "ning", "ling", "led", "er", "ers", "ion",
+    "ions", "al", "ly",
+];
+
 /// A heading's or a tab's subject. In order: the particular first.
 const SUBJECTS: &[Rule] = &[
     rule(&["plan set", "planset"], "UtilityPlanSet"),
     rule(&["title block", "title frame", "frame"], "Sheets"),
+    rule(&["revision"], "Revisions"),
+    rule(&["sign-off", "sign off", "signoff", "signature", "approv*"], "SignOff"),
     rule(&["key plan", "overview"], "ViewPlan"),
     rule(&["arrange", "line the notes", "apart", "spread", "align"], "ArrangeLeaders"),
     rule(&["apply to", "scope", "for selection", "selected"], "SelectAll"),
     rule(&["only those that match", "filter", "match"], "ViewLayersFiltered"),
     rule(&["attribute template", "template"], "Attributes"),
-    rule(&["attribute", "propert", "field"], "Properties"),
+    rule(&["attribute", "propert*", "field", "definition"], "Properties"),
     rule(&["leader", "callout"], "LeaderManager"),
     rule(&["balloon", "number"], "LeadersForSelection"),
     rule(&["label"], "LabelStyles"),
     rule(&["dimension"], "DimensionStyles"),
     rule(&["note", "text", "font", "word"], "TextStyles"),
+    rule(&["current", "what is active", "active"], "Current"),
     rule(&["layer"], "LayersPanel"),
     rule(&["clearance"], "UtilityClearance"),
     rule(&["verify", "verification"], "UtilityVerify"),
     rule(&["schedule"], "UtilitySchedule"),
     rule(&["regrade", "quality level"], "UtilityRegrade"),
-    rule(&["service", "utilit", "drainage", "pipe", "pit"], "UtilityDraw"),
-    rule(&["check", "problem", "validat"], "UtilityCheck"),
+    rule(&["service", "utilit*", "drainage", "pipe", "pipeline", "pit"], "UtilityDraw"),
+    rule(&["check", "problem", "issue", "validat*"], "UtilityCheck"),
     rule(&["contour"], "TerrainContours"),
+    rule(&["drape"], "TerrainDrape"),
+    rule(&["viewshed", "line of sight"], "TerrainViewshed"),
     rule(&["volume", "cut", "fill"], "Volumes"),
     rule(&["long section", "profile", "elevation"], "ViewElevation"),
-    rule(&["cross section", "section"], "ViewSection"),
-    rule(&["surface", "tin", "triangle"], "SurfacesPanel"),
-    rule(&["corridor"], "Corridor"),
-    rule(&["alignment", "chainage", "station"], "AlignmentManager"),
-    rule(&["road", "kerb", "barrier"], "RoadModel"),
-    rule(&["traverse"], "SurveyTraverse"),
+    rule(&["cross section", "typical section", "section"], "ViewSection"),
     rule(&["level book", "levelling"], "SurveyLevelBook"),
+    rule(&["height", "level"], "SurfaceLevels"),
+    rule(&["surface", "tin", "triangle", "face"], "SurfacesPanel"),
+    rule(&["corridor"], "Corridor"),
+    rule(&["component", "course", "pavement"], "RoadTemplate"),
+    rule(&["superelevation", "crossfall"], "RoadModel"),
+    rule(&["alignment", "chainage", "station", "pis"], "AlignmentManager"),
+    rule(&["road", "kerb", "barrier"], "RoadModel"),
+    rule(&["traverse", "adjust*", "correction", "a-priori", "standard deviation", "misclose"], "SurveyTraverse"),
+    rule(&["legal description", "parcel", "lot"], "SurveyParcelReport"),
     rule(&["code", "coding"], "FormatSurveyCodes"),
+    rule(&["linework", "string"], "SurveyLinework"),
     rule(&["survey", "point", "shot", "control"], "SurveyPointManager"),
     rule(&["symbol"], "FormatSymbols"),
-    rule(&["hatch"], "FormatStyles"),
+    rule(&["hatch", "pattern"], "FormatStyles"),
     rule(&["colour", "color"], "LayerColour"),
     rule(&["style", "linestyle", "linetype", "appearance", "look", "weight"], "FormatStyles"),
     rule(&["coordinate", "crs", "datum", "projection", "zone", "geoid"], "ProjectCrs"),
     rule(&["photograph", "imagery", "online", "provider", "service area"], "OnlineData"),
+    rule(&["logo", "picture", "image", "photo"], "Picture"),
     rule(&["point cloud", "cloud", "lidar"], "ImportPointCloud"),
-    rule(&["raster", "dem", "grid", "elevation model"], "Dem"),
+    rule(&["raster", "dem", "grid", "elevation model", "sample", "sampling"], "Dem"),
+    rule(&["statement", "sql", "query", "queries"], "GisSql"),
     rule(&["buffer", "dissolve", "overlay", "clip", "gis", "vector", "feature"], "GisFormats"),
+    rule(&["boundary", "boundaries", "region", "inside", "within", "polygon", "area"], "Boundary"),
     rule(&["sheet", "viewport"], "Sheets"),
     rule(&["plot", "paper", "print", "pdf", "page"], "Plot"),
     rule(&["scale"], "PaperScale"),
+    rule(&["unit"], "Units"),
     rule(&["plan"], "ViewPlan"),
     rule(&["3d", "camera", "perspective"], "View3D"),
-    rule(&["view", "display", "show", "visib"], "ViewKind"),
+    rule(&["preview"], "LayerVisible"),
+    rule(&["view", "display", "show", "visib*"], "ViewKind"),
     rule(&["mesh", "ifc", "bim", "object"], "RoadObjects"),
+    rule(&["table", "row", "column"], "Table"),
+    rule(&["statist*", "count", "tally"], "Statistics"),
+    rule(&["step", "argument", "sequence"], "Steps"),
+    rule(&["algorithm", "method", "build"], "Processing"),
+    rule(&["placement", "position", "place", "alongside", "shift", "move"], "Move"),
+    rule(&["modify", "edit"], "GlobalModify"),
     rule(&["import", "source", "input", "read", "file"], "Import"),
     rule(&["export", "output", "write", "save"], "Export"),
-    rule(&["update", "download", "version"], "Download"),
+    rule(&["updates", "download", "version"], "Download"),
     rule(&["keyboard", "shortcut", "key"], "Keyboard"),
     rule(&["script"], "RunScript"),
     rule(&["command", "reply", "log", "history"], "CommandLine"),
-    rule(&["result", "report", "summary", "measure", "quantit"], "DrawingSummary"),
+    rule(&["result", "report", "summary", "measure", "quantit*"], "DrawingSummary"),
     rule(&["geometry", "shape", "vertex", "vertices", "line", "polyline"], "Polyline"),
     rule(&["what is drawn", "draw", "drafting", "entity", "entities"], "Polyline"),
-    rule(&["customis", "library", "libraries"], "FormatStyles"),
-    rule(&["setting", "option", "general", "preference", "start"], "Settings"),
-    rule(&["help", "about"], "Help"),
+    rule(&["project"], "Sheets"),
+    rule(&["customis*", "library", "libraries", "built-in", "kept", "editor"], "FormatStyles"),
+    rule(&["start screen", "at start"], "StartScreen"),
+    rule(&["setting", "option", "general", "preference", "advanced"], "Settings"),
+    rule(&["suggest*", "hint", "idea"], "Suggest"),
+    rule(&["help", "about", "documentation", "manual", "guide"], "Help"),
 ];
 
 /// A button's verb, matched before its subject.
 const VERBS: &[Rule] = &[
     rule(&["close", "cancel", "dismiss"], "Close"),
+    rule(&["run line", "run in command line"], "CommandLine"),
     rule(&["preview"], "LayerVisible"),
-    rule(&["delete", "remove", "erase", "clear", "purge"], "Erase"),
+    rule(&["delete", "remove", "erase", "clear", "purge", "discard"], "Erase"),
     rule(&["rename", "move to"], "Rename"),
+    rule(&["align", "spread", "arrange"], "ArrangeLeaders"),
+    rule(&["move up", "up"], "ArrowUp"),
+    rule(&["move down", "down"], "ArrowDown"),
     rule(&["new", "add", "create", "insert"], "LayerNew"),
     rule(&["import", "load"], "Import"),
     rule(&["export"], "Export"),
-    rule(&["save", "store", "keep"], "Save"),
-    rule(&["open", "browse", "choose", "pick"], "Open"),
+    rule(&["download", "fetch", "check for updates", "updates"], "Download"),
+    rule(&["save", "store", "keep", "update"], "Save"),
+    rule(&["open", "browse", "choose"], "Open"),
+    rule(&["select", "pick", "from selection", "put selection"], "Select"),
     rule(&["undo", "revert"], "Undo"),
     rule(&["redo"], "Redo"),
-    rule(&["zoom", "frame", "find", "go to"], "ZoomTo"),
+    rule(&["search", "find"], "Search"),
+    rule(&["zoom", "frame", "go to"], "ZoomTo"),
+    rule(&["refresh", "reload", "again", "recount"], "Refresh"),
     rule(&["reset", "restore", "default"], "ResetLayout"),
     rule(&["copy", "duplicate"], "Copy"),
-    rule(&["download", "update", "fetch"], "Download"),
+    rule(&["hold", "lock", "release", "unlock"], "LayerLocked"),
+    rule(&["isolate", "hide others", "hide"], "ViewLayersFiltered"),
+    rule(&["show all"], "LayerVisible"),
+    rule(&["detach", "unlink"], "ViewUnlinked"),
+    rule(&["attach", "link"], "ViewLinked"),
+    rule(&["describe", "information", "info"], "DatasetInfo"),
+    rule(&["skip"], "Skip"),
+    rule(&["ok", "done", "accept", "confirm"], "Tick"),
     rule(&["help"], "Help"),
 ];
 
 /// A button that only says it does the dialog's work (Run, Make ..., Apply): its subject's icon
-/// when it names one ("Make Plan Set"), else this.
-const GENERIC: &[Rule] = &[rule(
-    &["run", "compute", "generate", "build", "apply", "make", "draw", "measure"],
-    "Processing",
-)];
+/// when it names one ("Make Plan Set"), else the work done; one that only sets or takes what is
+/// shown (Set, Use), the tick.
+const GENERIC: &[Rule] = &[
+    rule(
+        &["run", "compute", "generate", "build", "apply", "make", "draw", "measure", "execute", "start"],
+        "Processing",
+    ),
+    rule(&["set", "use"], "Tick"),
+];
 
-/// Whether `word` stands in `text` (lower case) where a word starts: "plan" in "plans" and "the
-/// plan", not in "explanation".
+/// Whether `word` stands in `text` (lower case) as a word: where a word starts, and followed by
+/// one of ENDINGS and then no more of a word - or by anything, for a stem ending in `*`.
 fn has_word(text: &str, word: &str) -> bool {
+    let (word, stem) = match word.strip_suffix('*') {
+        Some(stem) => (stem, true),
+        None => (word, false),
+    };
+    if word.is_empty() {
+        return false;
+    }
     let mut from = 0;
     while let Some(found) = text[from..].find(word) {
         let at = from + found;
-        let starts = at == 0
-            || !text[..at]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric);
-        if starts {
+        let starts = !text[..at].chars().next_back().is_some_and(char::is_alphanumeric);
+        let rest = &text[at + word.len()..];
+        let tail: String = rest.chars().take_while(|c| c.is_alphanumeric()).collect();
+        if starts && (stem || ENDINGS.contains(&tail.as_str())) {
             return true;
         }
-        from = at + word.len().max(1);
+        from = at + word.len();
         if from >= text.len() {
             break;
         }
     }
     false
 }
-
 fn first_match(rules: &[Rule], text: &str) -> Option<&'static str> {
     let text = text.replace('&', "").to_lowercase();
     rules
@@ -174,6 +231,12 @@ mod tests {
         assert!(has_word("the plan set", "plan set"));
         assert!(!has_word("explanation", "plan"));
         assert!(!has_word("", "plan"));
+        // A word's endings, not another word that begins as it does: "logo" is no log, "tint"
+        // no TIN; a stem takes any ending.
+        assert!(has_word("labelling", "label"));
+        assert!(!has_word("logo", "log"));
+        assert!(!has_word("tint", "tin"));
+        assert!(has_word("utilities", "utilit*"));
     }
 
     #[test]
@@ -190,8 +253,15 @@ mod tests {
         assert_eq!(heading_icon("Title block"), Some("Sheets"));
         assert_eq!(heading_icon("Attribute Template"), Some("Attributes"));
         assert_eq!(heading_icon("For Selection"), Some("SelectAll"));
+        // Subjects the probe of every dialog found with none (2026-12-14).
+        assert_eq!(heading_icon("Statistics"), Some("Statistics"));
+        assert_eq!(heading_icon("Tables"), Some("Table"));
+        assert_eq!(heading_icon("Revisions"), Some("Revisions"));
+        assert_eq!(heading_icon("Sign-offs"), Some("SignOff"));
+        assert_eq!(heading_icon("Level book"), Some("SurveyLevelBook"));
+        assert_eq!(heading_icon("Heights"), Some("SurfaceLevels"));
         // No clear subject: no icon.
-        assert_eq!(heading_icon("Advanced"), None);
+        assert_eq!(heading_icon("Second"), None);
     }
 
     #[test]
@@ -203,6 +273,13 @@ mod tests {
         assert_eq!(button_icon("Spread Overlapping Notes"), Some("ArrangeLeaders"));
         assert_eq!(button_icon("Renumber Balloons"), Some("LeadersForSelection"));
         assert_eq!(button_icon("Align Selected Leaders"), Some("ArrangeLeaders"));
-        assert_eq!(button_icon("OK"), None);
+        assert_eq!(button_icon("OK"), Some("Tick"));
+        assert_eq!(button_icon("No Logo"), Some("Picture"), "not the command log");
+        assert_eq!(button_icon("Update Rule"), Some("Save"), "a rule changed, not a download");
+        assert_eq!(button_icon("Run Line"), Some("CommandLine"));
+        assert_eq!(button_icon("Move Up"), Some("ArrowUp"));
+        assert_eq!(button_icon("Count Again"), Some("Refresh"));
+        assert_eq!(heading_icon("Linework"), Some("SurveyLinework"));
+        assert_eq!(button_icon("Gibberish"), None);
     }
 }
